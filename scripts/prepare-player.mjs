@@ -57,13 +57,6 @@ fs.cpSync(path.join(engine, "maps"), path.join(destination, "maps"), {
   recursive: true, filter: (source) => fs.statSync(source).isDirectory() || source.endsWith(".png"),
 });
 
-if (windows) {
-  // Region selection loads this probe into the running game, which only works on Windows.
-  const probe = path.join(root, "tools", "python-probe-dll");
-  run("cargo", ["build", "--release", "--quiet", "--manifest-path", path.join(probe, "Cargo.toml")], "Region probe compilation failed.");
-  fs.copyFileSync(path.join(probe, "target", "release", "wod_python_probe.dll"), path.join(destination, "wod_python_probe.dll"));
-}
-
 // The video converter draws with the same unit artwork as the player.
 const artwork = path.join(destination, "player-assets");
 fs.mkdirSync(artwork, { recursive: true });

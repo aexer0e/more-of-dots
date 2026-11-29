@@ -28,7 +28,6 @@ mod installed_maps;
 mod maps;
 mod export;
 mod player;
-mod region;
 mod replay_map;
 mod video;
 mod storage;
@@ -2564,6 +2563,8 @@ pub fn run() {
         .setup(|app| {
             let local = app.path().app_cache_dir()?;
             let storage = storage::AppStorage::new(local)?;
+            let data = app_runtime_dir(app.handle())?;
+            std::thread::spawn(move || storage::remove_probes(&data));
             std::thread::spawn(move || loop {
                 std::thread::sleep(std::time::Duration::from_secs(10));
                 storage.maintain();
@@ -2650,9 +2651,7 @@ pub fn run() {
             player::game_audio,
             player::player_debug_options,
             player::save_player_snapshot,
-            player::save_player_diagnostics,
-            region::region_status,
-            region::select_region
+            player::save_player_diagnostics
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tauri application");

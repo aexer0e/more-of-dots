@@ -35,5 +35,5 @@ Note the macOS version and the Mac model, then for each item say whether it work
 5. **Download**: saving one replay and several replays opens the save and folder dialogs and writes the files.
 6. **Leaderboard**: your username is found and highlighted.
 7. **Map editor**: your maps are listed, saving to the game works, and a map with a team without units is refused.
-8. **Region**: the tab is greyed out, and hovering it says it is only available on Windows.
+8. **Region**: the tab is greyed out, and hovering it says Unavailable.
 9. **Updates**: clicking the version number checks for updates without an error.

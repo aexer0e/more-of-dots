@@ -10,7 +10,7 @@ Version 2.0.0 includes an independent replay player and video exporter in the de
 - Follow global leaderboards, track your progress, and compare players
 - Create and edit custom maps, and try them in a test match
 
-More of Dots runs on Windows and on macOS with Apple silicon. A Linux AppImage is also built, for playing the game through Steam's Proton; it is less tested. Region selection is available on Windows only; elsewhere its tab is shown but cannot be opened.
+More of Dots runs on Windows and on macOS with Apple silicon. A Linux AppImage is also built, for playing the game through Steam's Proton; it is less tested. Region selection is unavailable: its tab is shown but cannot be opened.
 
 ## Custom maps
 
@@ -38,13 +38,13 @@ The fast preview uses browser text and antialiasing, which can look slightly dif
 
 Version 2.0.1 corrects historical production, retreat, movement precision and naval damage. Validation compared all simulation states for 741 complete replays against 16 original game builds, with exact matches. One further recording crashes both matching original builds on an order for a nonexistent unit, so its full playback remains unverified. This validates the tested collection; older and unfamiliar versions still receive a playback attempt. Orders for units that have not appeared are deferred instead of stopping playback or recording. Number-only replays use a bundled catalog of starting layouts for all 80 official maps the game ships (57 two-colour, 9 three-colour and 14 four-colour), read from the game's own map table, plus seven avalanche layouts. Every map plays in every match format: 1v1, 2v2 and free-for-all use the map's layout, and experimental matches turn some of its infantry into motorised units, as the game does. A map added by a later game update takes its layout from any of the player's replays that records it, such as an experiment-mode replay. See [integration notes](docs/replay-player-integration.md) for the player architecture and [2.0.1 release notes](docs/releases/2.0.1.md) for this update.
 
-Simulated replays are not written to disk. On Windows, disposable WebView2 caches are trimmed to 50 MB. Startup removes the simulation caches left by earlier versions. Original replay backups, old map drafts and saved browser preferences are preserved.
+Simulated replays are not written to disk. On Windows, disposable WebView2 caches are trimmed to 50 MB. Startup removes the simulation caches and game probes left by earlier versions, and the Windows installer removes program files that are no longer used. Original replay backups, old map drafts and saved browser preferences are preserved.
 
 ### Developing the desktop app
 
 Install Node and Rust, then run `npm ci` and `npm run dev:desktop`. On Windows and Linux also install [NASM](https://www.nasm.us/), which OpenH264 needs for its x86 assembly; release builds stop without it, and development builds warn and export slowly. The build scripts find it on `PATH` or in its installer's default folder (`C:\Program Files\NASM`); set `NASM` to its path if it is elsewhere. Apple silicon builds need no extra tools.
 
-`npm run prepare:player` (run by `dev:desktop` and `build`) builds the engine in `engine/replay-sim` for the current platform, stages it with the bundled maps, the unit artwork and third-party notices, and writes a SHA-256 manifest for the staged resources. On Windows it also builds the Region probe.
+`npm run prepare:player` (run by `dev:desktop` and `build`) builds the engine in `engine/replay-sim` for the current platform, stages it with the bundled maps, the unit artwork and third-party notices, and writes a SHA-256 manifest for the staged resources.
 
 `npm run check` checks the web modules. `npm run check:native` runs the Rust tests; on Windows it supplies the manifest that native dialog imports need in the test executable. `npm run check:engine` runs the engine tests, including checks pinned to values recorded from the original game builds. `npm run build` packages the app for the current platform: the NSIS installer on Windows, the app and disk image on macOS, and the AppImage on Linux. The draft release workflow builds all three into one draft release.
 

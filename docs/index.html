@@ -200,15 +200,8 @@
       margin-top: 48px;
     }
 
-    /* An odd screenshot out sits centred under the pairs, at a pair's width. */
-    .shot-single {
-      width: calc(50% - 16px);
-      margin: 48px auto 0;
-    }
-
     @media (max-width: 640px) {
       .shot-pair { grid-template-columns: 1fr; gap: 40px; }
-      .shot-single { width: 100%; margin-top: 40px; }
     }
 
     /* ---- terrain divider ---- */
@@ -322,24 +315,17 @@
     <div class="shot-pair">
       <figure class="tilt-l">
         <div class="shot">
-          <img src="screenshots/region.png" alt="Region selection with War of Dots running, the Frankfurt server selected and Singapore available, each with its ping" width="1280" height="720" loading="lazy">
-        </div>
-        <figcaption><span class="cap-dot blue"></span>Region selection</figcaption>
-      </figure>
-      <figure class="tilt-r">
-        <div class="shot">
           <img src="screenshots/leaderboard.png" alt="Global Elo rankings with your player highlighted and a chart comparing three players' progress" width="1280" height="720" loading="lazy">
         </div>
         <figcaption><span class="cap-dot red"></span>Leaderboards</figcaption>
       </figure>
+      <figure class="tilt-r">
+        <div class="shot">
+          <img src="screenshots/map-editor.png" alt="The map editor with a river map, red and blue units, cities and bridges" width="1280" height="720" loading="lazy">
+        </div>
+        <figcaption><span class="cap-dot blue"></span>Map editor</figcaption>
+      </figure>
     </div>
-
-    <figure class="shot-single tilt-l">
-      <div class="shot">
-        <img src="screenshots/map-editor.png" alt="The map editor with a river map, red and blue units, cities and bridges" width="1280" height="720" loading="lazy">
-      </div>
-      <figcaption><span class="cap-dot blue"></span>Map editor</figcaption>
-    </figure>
 
     <div class="dots" aria-hidden="true">
       <span></span><span></span><span></span><span></span><span></span><span></span>

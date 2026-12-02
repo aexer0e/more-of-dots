@@ -108,7 +108,7 @@ impl MapFiles {
         let normalized = recorded.replace('\\', "/");
         let file_name = normalized.rsplit('/').next().unwrap_or("").to_string();
         let rooted = is_rooted(recorded);
-        if let Some(bytes) = self.read_exact(recorded, rooted, replay_dir, &normalized) {
+        if let Some(bytes) = self.read_exact(rooted, replay_dir, &normalized) {
             return Some(bytes);
         }
         if !rooted {
@@ -146,11 +146,17 @@ impl MapFiles {
         None
     }
 
-    fn read_exact(&self, recorded: &str, rooted: bool, replay_dir: &Path, normalized: &str) -> Option<Vec<u8>> {
+    fn read_exact(&self, rooted: bool, replay_dir: &Path, normalized: &str) -> Option<Vec<u8>> {
         if let Some(memory) = &self.memory {
             return if rooted { None } else { memory.get(&normalized.to_lowercase()).cloned() };
         }
-        let supplied = if rooted { PathBuf::from(recorded) } else { replay_dir.join(normalized.replace('/', std::path::MAIN_SEPARATOR_STR)) };
+        // Replays are untrusted: never read an absolute path, nor one that climbs
+        // out of the replay folder. Only relative paths inside `replay_dir` are
+        // read here; official and bundled maps are resolved by `find` below.
+        if rooted || normalized.split('/').any(|part| part == "..") {
+            return None;
+        }
+        let supplied = replay_dir.join(normalized.replace('/', std::path::MAIN_SEPARATOR_STR));
         if supplied.is_file() {
             std::fs::read(supplied).ok()
         } else {

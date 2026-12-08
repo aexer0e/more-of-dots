@@ -1991,10 +1991,11 @@ a.match:hover {
   }
 }
 
-/* The world map's way in: a faint globe at the foot of the home page. */
+/* The world map's and the experiment room's ways in: faint icons at the foot of the
+   home page. */
+.foot-play { display: flex; justify-content: center; gap: 6px; margin-top: 8px; }
 .world-egg {
   display: block;
-  margin: 8px auto 0;
   padding: 6px;
   border: 0;
   background: none;

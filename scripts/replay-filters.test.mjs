@@ -99,6 +99,10 @@ test('the match format comes from the mode, or from the sides and team size', ()
   assert.equal(matchType(null, 2, 2), '2v2');
   assert.equal(matchType(undefined, 2, 1), '1v1');
   assert.equal(matchType('unknown', 3, 1), '3P');
+  // Three- and four-colour maps can be saved with a two-sided mode.
+  assert.equal(matchType('1v1', 3, 1), '3P');
+  assert.equal(matchType('2v2', 4, 1), '4P');
+  assert.equal(matchType('2v2', 2, 2), '2v2');
 });
 
 test('the share worker reads the fields of a replay, not those of its map or orders', () => {

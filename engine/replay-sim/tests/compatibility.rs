@@ -25,7 +25,8 @@ fn fixture() -> Value {
         "version": "1.3.4", "end": 0,
         "player_usernames": [["Alice [Friend]"], ["Боб"]],
         "map": {
-            "path": maps().join("map1.png").to_string_lossy(),
+            // Replays may not name absolute paths; the bundled map resolves by name.
+            "path": "map1.png",
             "infantry": [[[100, 450]], [[1500, 450]]],
             "cities": [[200, 450], [1400, 450]], "capitals": [0, 1]
         }
@@ -560,6 +561,24 @@ fn stale_avalanche_capital_falls_back_to_its_sides_first_city() {
     let (_, economy) = economy(&replay);
     assert_eq!(economy.capitals, [0, 1], "Stale capital did not resolve to an owned city");
     assert_eq!(economy.funds, [0.0, 15000.0], "Avalanche setup funds changed");
+}
+
+#[test]
+fn side_without_a_listed_capital_takes_its_first_city() {
+    // Native 1.4.1 traces of custom maps saved with fewer capitals than sides: such
+    // a side's capital is its first city, even when it owns a listed capital.
+    let mut root = fixture();
+    root["version"] = json!("1.4.1");
+    root["map"]["cities"] = json!([[200, 450], [1400, 450], [1450, 300]]);
+    root["map"]["capitals"] = json!([]);
+    let replay = read(&root);
+    let (territory, none_listed) = economy(&replay);
+    assert_eq!(territory.city_colors, [0, 1, 1], "Fixture cities changed owners");
+    assert_eq!(none_listed.capitals, [0, 1], "A map without capitals did not use each side's first city");
+    root["map"]["capitals"] = json!([2]);
+    let replay = read(&root);
+    let (_, one_listed) = economy(&replay);
+    assert_eq!(one_listed.capitals, [0, 1], "A side without a capital entry took a listed capital");
 }
 
 #[test]

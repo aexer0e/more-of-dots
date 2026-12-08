@@ -2,6 +2,8 @@
 // opens its link.
 //   play?from=<id>   opens a room for the replay the player handed over (handoff.js)
 //   play?room=<code> joins a room (four digits)
+//   play?new=experiment opens an experiment room, whose host chooses an official map
+//                    and the mode (src/play/catalog.js, src/play/setup.js)
 import "../site/base.js";
 import "./play.css";
 import { Room } from "./net.js";
@@ -10,6 +12,9 @@ import { drop, pick } from "./handoff.js";
 import { matchReplay } from "./replay-file.js";
 import { addReplay } from "../site/library.js";
 import { copyShareLink, downloadKept } from "../site/sharing.js";
+import { defaultMap, mapReplay, officialMaps } from "./catalog.js";
+import { DEFAULT_SECONDS, SETUP_SECONDS, TURNS_A_SECOND } from "./setup.js";
+import { mapThumbnail } from "./thumbnail.js";
 
 const base = new URL(import.meta.env.BASE_URL, document.baseURI).href;
 const $ = (id) => document.getElementById(id);
@@ -107,23 +112,29 @@ function renderLobby() {
   // Once the match runs, choosing a side asks the host.
   const actions = !started
     ? host
-      ? `<button id="start" class="primary" ${!ready ? "disabled" : ""}>Start match</button>${ready ? "" : `<span class="muted">Waiting for a player on every side.</span>`}`
+      ? `<button id="start" class="primary" ${!ready ? "disabled" : ""}>Start match</button>`
       : `<span class="muted">The host starts the match.</span>`
     : asked !== null
       ? `<button id="close">Close</button><span class="muted">Waiting for the host to let you join ${sideNames[asked]}.</span>`
       : you?.side !== null && you?.side !== undefined
         ? `<button id="close">Close</button>`
         : `<span class="muted">${host ? "Choose a side to join it, or watch." : "Choose a side to ask the host, or watch."}</span>`;
+  const experiment = lobby.kind === "experiment" && !started;
+  // The map grid keeps its scroll when the lobby redraws around it.
+  const gridScroll = ui.querySelector(".map-grid")?.scrollTop ?? 0;
+  ui.classList.toggle("wide", experiment && !!host);
   ui.innerHTML = `
-    ${started ? `<h1>Join the match</h1>
+    ${experiment ? `<h1>Experiment</h1>
+    <p class="muted">${escape(replayName)} · TABS · ${lobby.seconds ?? DEFAULT_SECONDS}s setup</p>` : started ? `<h1>Join the match</h1>
     <p class="muted">${escape(replayName)}</p>` : lobby.frame ? `<h1>Play from ${matchTime(lobby.frame)}</h1>
     <p class="muted">${escape(replayName)}</p>` : `<h1>${escape(replayName)}</h1>`}
     <label class="field"><span>Your name</span><input id="name" maxlength="24" autocomplete="off" spellcheck="false" value="${escape(typing?.value ?? you?.name ?? "")}"></label>
     <label class="field"><span>Room link</span><span class="copy"><input id="link" readonly value="${escape(link)}"><button id="copy">Copy</button></span></label>
-    <div class="seats">${seats}</div>
-    <button class="seat watch${you?.side === null && asked === null ? " chosen" : ""}" data-side="none"><b>Watch</b><span class="who">${watching.map((p) => escape(p.name)).join(", ")}</span></button>
+    <div class="seats">${seats}<button class="seat watch${you?.side === null && asked === null ? " chosen" : ""}" data-side="none"><b>Watch</b><span class="who">${watching.map((p) => escape(p.name)).join(", ")}</span></button></div>
+    ${experiment ? experimentOptions(host) : ""}
     <div class="actions">${actions}</div>
     <p id="status" class="status" role="status">${started ? escape(seatingNote) : ""}</p>`;
+  if (experiment) bindExperimentOptions(host, gridScroll);
   const name = $("name");
   if (typing) {
     name.focus();
@@ -217,9 +228,72 @@ function renderSeating() {
   for (const button of seating.querySelectorAll("[data-join]")) button.onclick = () => setPicking(true);
 }
 
+// The experiment room's choices: the TABS setup's length, and every official map in a
+// grid, drawn with its starting units, cities and front line. Only the host chooses;
+// the others see the choice in the lobby's heading.
+let maps = null;
+const thumbnails = new Map();
+function experimentOptions(host) {
+  if (!host) return "";
+  const seconds = SETUP_SECONDS.map((value) => `<button class="mode${value === (lobby.seconds ?? DEFAULT_SECONDS) ? " chosen" : ""}" data-seconds="${value}">${value}s</button>`).join("");
+  const grid = maps
+    ? maps.map((map) => `<button class="map${map.id === lobby.map ? " chosen" : ""}" data-map="${escape(map.id)}" title="${escape(map.name)}">
+        <img ${thumbnails.has(map.id) ? `src="${thumbnails.get(map.id)}"` : ""} data-thumb="${escape(map.id)}" alt=""><span>${escape(map.name)}</span><span class="sides">${map.sides}P</span></button>`).join("")
+    : `<p class="muted">Loading the maps.</p>`;
+  return `<div class="field"><span>Setup time</span><div class="modes">${seconds}</div></div>
+    <div class="field"><span>Map</span><div class="map-grid">${grid}</div></div>`;
+}
+
+// Pictures are drawn as they scroll into view, once each.
+const thumbnailView = new IntersectionObserver((entries) => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    thumbnailView.unobserve(entry.target);
+    const id = entry.target.dataset.thumb,
+      map = maps?.find((candidate) => candidate.id === id);
+    if (map)
+      void mapThumbnail(map, base).then(
+        (url) => {
+          thumbnails.set(id, url);
+          for (const img of ui.querySelectorAll(`img[data-thumb="${CSS.escape(id)}"]`)) img.src = url;
+        },
+        () => {},
+      );
+  }
+});
+
+function bindExperimentOptions(host, gridScroll) {
+  if (!host) return;
+  if (!maps)
+    void officialMaps().then((list) => {
+      maps = list;
+      renderLobby();
+    });
+  const grid = ui.querySelector(".map-grid");
+  if (grid) grid.scrollTop = gridScroll;
+  thumbnailView.disconnect();
+  for (const img of ui.querySelectorAll("img[data-thumb]:not([src])")) thumbnailView.observe(img);
+  for (const button of ui.querySelectorAll("[data-seconds]")) button.onclick = () => room.send({ type: "seconds", seconds: Number(button.dataset.seconds) });
+  for (const button of ui.querySelectorAll("[data-map]"))
+    button.onclick = () => {
+      const map = maps.find((entry) => entry.id === button.dataset.map);
+      if (!map || map.id === lobby.map) return;
+      replayName = map.name;
+      room.changeMap(mapReplay(map), { sides: map.sides, title: map.name, map: map.id });
+    };
+}
+
+/** Before the start, a new map makes a new match on the same canvas. */
+function rebuildGame(replay) {
+  if (game?.started) return;
+  game?.destroy();
+  game = null;
+  void startGame(replay);
+}
+
 async function startGame(replay) {
   if (game) return;
-  game = new Game({
+  const current = (game = new Game({
     canvas: $("game"),
     base,
     replay,
@@ -229,25 +303,44 @@ async function startGame(replay) {
     names: namesBySide(),
     onStatus: status,
     onEnd: (result, exit) => (exit ? leaveMatch() : showEnd(result)),
-  });
+    mode: lobby?.mode ?? "classic",
+    setupTurns: (lobby?.seconds ?? DEFAULT_SECONDS) * TURNS_A_SECOND,
+  }));
   // QA can inspect the match, as window.replayPlayer does in the player.
-  window.playGame = game;
+  window.playGame = current;
   try {
-    await game.load();
+    await current.load();
+    // A newer map replaced this match while it loaded.
+    if (game !== current) return;
     document.body.dataset.screen = early.started || lobby?.started ? "match" : "lobby";
-    if (early.started || lobby?.started) game.start(0);
-    for (const turn of early.turns.splice(0)) game.addTurn(turn);
+    if (early.started || lobby?.started) current.start(0);
+    for (const turn of early.turns.splice(0)) current.addTurn(turn);
     renderSeating();
   } catch (error) {
-    showError(error.message);
+    if (game === current) showError(error.message);
   }
 }
+
+// The TABS setup's countdown, over the battlefield while it lasts.
+const setupBanner = document.createElement("div");
+setupBanner.className = "setup-banner";
+setupBanner.setAttribute("role", "status");
+document.body.append(setupBanner);
+setInterval(() => {
+  const left = game?.started ? game.setupLeft() : null;
+  setupBanner.hidden = left === null;
+  if (left === null) return;
+  const seconds = Math.ceil(left / 1000),
+    text = `<span>Setup</span><b>${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}</b>`;
+  if (setupBanner.innerHTML !== text) setupBanner.innerHTML = text;
+}, 100);
 
 // The finished match, kept in this browser's library with the visitor's other replays.
 let kept = null;
 function keepMatch() {
   kept ??= matchReplay({
-    replay: room.replay,
+    // After a TABS setup, the map it made.
+    replay: game.replay,
     startFrame: game.startFrame,
     log: game.log,
     end: game.ended.tick,
@@ -336,9 +429,14 @@ function handlers() {
       if (!lobby.started || !game?.started) renderLobby();
       renderSeating();
       if (first && room.replay) void startGame(room.replay);
+      else if (game && !lobby.started && game.mode !== lobby.mode) rebuildGame(room.replay);
+      // The host chose another length for the TABS setup.
+      if (game && !lobby.started) game.setupTurns = (lobby.seconds ?? DEFAULT_SECONDS) * TURNS_A_SECOND;
     },
     replay(bytes) {
-      if (lobby) void startGame(bytes);
+      // An experiment room's host chose another map.
+      if (game) rebuildGame(bytes);
+      else if (lobby) void startGame(bytes);
     },
     start(message) {
       document.body.dataset.screen = "match";
@@ -393,6 +491,21 @@ async function main() {
       room = new Room(handlers());
       await room.join(code, { token: savedToken(code), name: savedName(code) });
     });
+    return;
+  }
+  if (params.get("new") === "experiment") {
+    const map = await defaultMap();
+    replayName = map.name;
+    const bytes = mapReplay(map);
+    creating = {
+      tries: 0,
+      open: () => {
+        room?.close();
+        room = new Room(handlers());
+        return room.create(bytes, { frame: 0, sides: map.sides, side: 0, title: map.name, kind: "experiment", mode: "setup", map: map.id, seconds: DEFAULT_SECONDS });
+      },
+    };
+    connect(() => creating.open());
     return;
   }
   const handoff = from ? await pick(from).catch(() => null) : null;

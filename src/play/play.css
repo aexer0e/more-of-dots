@@ -77,18 +77,20 @@ button:hover:not(:disabled), .button:hover { background: rgba(255, 255, 255, 0.1
 button:disabled { opacity: 0.5; cursor: default; }
 .primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 650; }
 .primary:hover:not(:disabled) { background: #6ea3d3; }
-.seats { display: grid; gap: 8px; margin: 14px 0 8px; }
+/* Sides and Watch side by side, each with its players under its name. */
+.seats { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; margin: 14px 0 8px; }
 .seat {
   display: grid;
-  grid-template-columns: 14px auto 1fr;
+  grid-template-columns: 12px 1fr;
   align-items: center;
-  gap: 10px;
-  width: 100%;
+  gap: 2px 8px;
+  min-width: 0;
   text-align: left;
 }
-.seat.watch { grid-template-columns: auto 1fr; }
-.seat .swatch { width: 14px; height: 14px; border-radius: 50%; background: var(--side); }
-.seat .who { color: var(--muted); text-align: right; overflow: hidden; text-overflow: ellipsis; }
+.seat.watch { grid-template-columns: 1fr; }
+.seat .who:empty { display: none; }
+.seat .swatch { width: 12px; height: 12px; border-radius: 50%; background: var(--side); }
+.seat .who { grid-column: 1 / -1; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
 .seat.chosen { border-color: var(--text); background: rgba(255, 255, 255, 0.1); }
 .actions { display: flex; gap: 8px; align-items: center; margin-top: 18px; }
 .status { color: #ffb4a8; min-height: 1.45em; margin: 12px 0 0; }
@@ -157,3 +159,52 @@ body:not([data-screen="match"]) .seating { display: none; }
 /* A watcher choosing a side over the running match. */
 body[data-screen="match"][data-picking] .lobby { display: block; }
 .seat.asked { border-style: dashed; border-color: var(--side); }
+/* An experiment room's host chooses the mode and the map. */
+.lobby.wide { width: min(880px, calc(100vw - 32px)); }
+.modes { display: flex; flex-wrap: wrap; gap: 6px; }
+.mode { padding: 6px 14px; }
+.mode.chosen, .map.chosen { border-color: var(--text); background: rgba(255, 255, 255, 0.1); }
+.map-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+  max-height: min(380px, 42vh);
+  overflow: auto;
+  padding-right: 4px;
+}
+.map {
+  position: relative;
+  display: grid;
+  gap: 6px;
+  padding: 6px;
+  text-align: left;
+}
+.map img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 5px; background: rgba(255, 255, 255, 0.05); }
+.map span { overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+.map .sides {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.65);
+  font-size: 11px;
+}
+/* The Hidden setup's countdown over the battlefield. */
+.setup-banner {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  justify-items: center;
+  padding: 6px 22px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+.setup-banner span { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; }
+.setup-banner b { font-size: 32px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.setup-banner[hidden], body:not([data-screen="match"]) .setup-banner { display: none; }

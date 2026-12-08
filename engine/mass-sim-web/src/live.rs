@@ -248,3 +248,76 @@ pub extern "C" fn live_fog(side: i32) -> i32 {
         None => fail("Start a match first."),
     }
 }
+
+/// The battlefield's water and bridges, for the page to route drawn paths over
+/// bridges: the cell size in map pixels, the grid's width and height (`u32` each),
+/// then one byte a cell (row-major, 0 land, 1 water, 2 bridge, 3 mountain), taken at each
+/// cell's centre. Cells are 2 pixels, or larger on maps wider than 4800 pixels.
+#[no_mangle]
+pub extern "C" fn live_terrain() -> i32 {
+    use mass_sim::surface::Terrain;
+    let out = STATE.with(|state| {
+        let state = state.borrow();
+        let live = state.live.as_ref()?;
+        let map = &live.sim.replay.map;
+        let step = (map.width as f64 / 2400.0).ceil().max(2.0) as usize;
+        let (width, height) = (map.width.div_ceil(step), map.height.div_ceil(step));
+        let mut out = Vec::with_capacity(12 + width * height);
+        for value in [step, width, height] {
+            out.extend_from_slice(&(value as u32).to_le_bytes());
+        }
+        for y in 0..height {
+            for x in 0..width {
+                let centre = Vec2::new((x * step) as f64 + step as f64 / 2.0, (y * step) as f64 + step as f64 / 2.0);
+                out.push(match map.surface.at(centre) {
+                    Terrain::Water => 1,
+                    Terrain::Bridge => 2,
+                    Terrain::Mountain => 3,
+                    _ => 0,
+                });
+            }
+        }
+        Some(out)
+    });
+    match out {
+        Some(out) => {
+            emit(&out);
+            0
+        }
+        None => fail("Start a match first."),
+    }
+}
+
+/// Each side's territory now, for a match whose sides first place their units and
+/// cities on their own ground: the grid's width and height (`u32` each), the grid
+/// (x-major, 10-pixel cells, the side owning each cell), then as JSON, for each
+/// side, the outlines of the ground that is not its own, in map pixels.
+#[no_mangle]
+pub extern "C" fn live_regions() -> i32 {
+    let out = STATE.with(|state| {
+        let state = state.borrow();
+        let live = state.live.as_ref()?;
+        let territory = &live.sim.territory;
+        let regions = territory.regions.as_ref()?;
+        let (width, height) = (territory.width, territory.height);
+        let mut out = Vec::with_capacity(8 + regions.len());
+        out.extend_from_slice(&(width as u32).to_le_bytes());
+        out.extend_from_slice(&(height as u32).to_le_bytes());
+        out.extend_from_slice(regions);
+        let sides: Vec<Vec<Vec<[f64; 2]>>> = (0..live.sim.replay.side_count())
+            .map(|side| {
+                let foreign: Vec<u8> = regions.iter().map(|&r| (r as usize != side) as u8).collect();
+                mass_sim::contours::extract(&foreign, 1, width, height).iter().map(|p| p.iter().map(|v| [v.x, v.y]).collect()).collect()
+            })
+            .collect();
+        out.extend_from_slice(serde_json::to_string(&sides).unwrap_or_else(|_| "[]".into()).as_bytes());
+        Some(out)
+    });
+    match out {
+        Some(out) => {
+            emit(&out);
+            0
+        }
+        None => fail("The match has no territory yet."),
+    }
+}

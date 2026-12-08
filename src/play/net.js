@@ -13,13 +13,21 @@ export class Room {
   }
 
   /** Opens a room for a replay and a frame of it; resolves once the replay is uploaded. */
-  create(replay, { frame, sides, side, title }) {
+  create(replay, { frame, sides, side, title, kind, mode, map, seconds }) {
     return this.connect("/matches/new", () => {
-      this.send({ type: "create", frame, sides, side, title, size: replay.length });
+      this.send({ type: "create", frame, sides, side, title, size: replay.length, kind, mode, map, seconds });
       for (let at = 0; at < replay.length; at += PIECE) this.socket.send(replay.subarray(at, at + PIECE));
       // The room keeps its own copy; this page has the replay already.
       this.replay = replay;
     });
+  }
+
+  /** The host of an experiment room changes its map before the start. */
+  changeMap(replay, { sides, title, map }) {
+    this.send({ type: "map", sides, title, map, size: replay.length });
+    for (let at = 0; at < replay.length; at += PIECE) this.socket.send(replay.subarray(at, at + PIECE));
+    this.replay = replay;
+    this.handlers.replay?.(replay);
   }
 
   join(code, { token, name }) {

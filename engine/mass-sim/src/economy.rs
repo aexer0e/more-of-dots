@@ -60,6 +60,12 @@ impl Economy {
                     .unwrap_or_else(|| industrial_zones.get(side).and_then(|zone| zone.first().copied()).unwrap_or(-1));
             }
         }
+        // A side the map lists no capital for (custom maps saved with fewer capitals
+        // than sides, or none) takes its first city, without looking through the
+        // listed capitals. Native traces of 1.4.1 show this on both kinds of map.
+        for side in capitals.len()..sides {
+            capitals.push(industrial_zones[side].first().copied().unwrap_or(-1));
+        }
         Economy {
             funds,
             production_rates: vec![0.7; sides],
@@ -163,9 +169,9 @@ impl Economy {
             self.industrial_zones[side].retain(|&city| territory.city_colors[city as usize] == side);
             let mut capital_found = false;
             let mut capital_group: i32 = -1;
-            // A side without a capital that names a city (avalanche, or a custom map
-            // saved with no capitals) has its largest group drawing on its funds; this
-            // matches the orders recorded in avalanche replays and on such maps.
+            // A side without a capital that names a city (avalanche, where the side
+            // starts with no city) has its largest group drawing on its funds; this
+            // matches the orders recorded in avalanche replays.
             let has_capital = self.capitals.len() > side && is_city(self.capitals[side]);
             let funded_group: i32 = if has_capital || self.dot_groups[side].is_empty() {
                 -1

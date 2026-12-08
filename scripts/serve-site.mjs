@@ -36,6 +36,13 @@ http
       response.writeHead(404).end("Not found");
       return;
     }
+    // A page address such as mine/<id> gets index.html with a <base> naming the
+    // site's root, as the share worker adds in production, so its files load.
+    if (found === file("index.html") && name !== "/" && request.method !== "HEAD") {
+      const html = fs.readFileSync(found, "utf8").replace("<head>", '<head><base href="/">');
+      response.writeHead(200, { "Content-Type": types[".html"], "Cache-Control": "no-cache" }).end(html);
+      return;
+    }
     response.writeHead(200, { "Content-Type": types[path.extname(found)] ?? "application/octet-stream", "Cache-Control": "no-cache" });
     if (request.method === "HEAD") response.end();
     else fs.createReadStream(found).pipe(response);

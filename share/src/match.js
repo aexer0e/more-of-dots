@@ -11,11 +11,15 @@
 //
 // Messages are JSON, except the replay, which follows "create" and "replay" as
 // binary pieces of at most PIECE bytes.
-//   page → room: create {name?, frame, sides, side, title, size}, join {name?, token?}, side {side}, name {name},
-//                start, command {orders?, production?, message?, peace?}, surrender, hash {turn, hash},
+//   page → room: create {name?, frame, sides, side, title, size, kind?, mode?, map?}, join {name?, token?},
+//                side {side}, name {name}, start,
+//                command {orders?, production?, message?, peace?, place?}, surrender, hash {turn, hash},
 //                request {side} (asks the host for a side once the match runs; null withdraws),
-//                answer {player, accept} (the host's reply)
-//   room → page: room {code, you, token, players, frame, sides, title, started},
+//                answer {player, accept} (the host's reply),
+//                seconds {seconds} and map {size, sides, title, map} (the host of an experiment room
+//                before the start: the TABS setup's length, and a new map, whose replay
+//                follows as for create)
+//   room → page: room {code, you, token, players, frame, sides, title, started, kind, mode, map, seconds},
 //                replay {size}, start {delay}, turn {turn, commands}, log {turns},
 //                desync {turn}, declined {side}, error {error}
 import { MAX_SIZE } from "./replay.js";
@@ -29,6 +33,10 @@ const MAX_PLAYERS = 8;
 const MAX_MESSAGE = 1 << 20;
 const MAX_ORDERS = 10000;
 const MAX_GROUPS = 256;
+// Moves of the TABS mode in one command.
+const MAX_PLACES = 2048;
+// The lengths of the TABS setup a host can choose, in seconds (src/play/setup.js).
+const SETUP_SECONDS = new Set([15, 30, 45, 60, 90, 120]);
 // Rooms are four digits, easy to read out and type.
 const CODE = /^\d{4}$/;
 
@@ -46,6 +54,12 @@ export class MatchRoom {
     this.replay = null;
     this.frame = 0;
     this.sides = 2;
+    // An experiment room, opened from the site's home page, plays TABS; its host
+    // chooses the map (an official map's id) and the setup's length before the start.
+    this.kind = null;
+    this.mode = "classic";
+    this.map = null;
+    this.seconds = 30;
     this.players = []; // {id, token, name, side, socket, host, request}
     this.nextId = 1;
     this.started = false;
@@ -89,8 +103,11 @@ export class MatchRoom {
           upload.bytes.set(piece, upload.at);
           upload.at += piece.length;
           if (upload.at === upload.bytes.length) {
+            const replacing = upload.replacing;
             this.replay = upload.bytes;
             upload = null;
+            // Every other page takes the new map.
+            if (replacing) for (const other of this.players) if (other !== player && other.socket) this.sendReplay(other.socket);
             this.broadcastRoom();
           }
           return;
@@ -106,6 +123,12 @@ export class MatchRoom {
             this.frame = Math.max(0, Math.trunc(Number(message.frame) || 0));
             this.sides = Math.min(4, Math.max(2, Math.trunc(Number(message.sides) || 2)));
             this.title = String(message.title ?? "").slice(0, 120);
+            if (message.kind === "experiment") {
+              this.kind = "experiment";
+              this.mode = "setup";
+              this.map = String(message.map ?? "").slice(0, 40) || null;
+              if (SETUP_SECONDS.has(message.seconds)) this.seconds = message.seconds;
+            }
             upload = { bytes: new Uint8Array(size), at: 0 };
             player = this.add(socket, message.name, true, message.side);
             return;
@@ -160,8 +183,22 @@ export class MatchRoom {
           if (message.accept === true) asking.side = side;
           else this.send(asking.socket, { type: "declined", side });
           this.broadcastRoom();
+        } else if (message.type === "seconds") {
+          if (!player.host || this.started || this.kind !== "experiment" || !SETUP_SECONDS.has(message.seconds)) return;
+          this.seconds = message.seconds;
+          this.broadcastRoom();
+        } else if (message.type === "map") {
+          if (!player.host || this.started || this.kind !== "experiment" || upload) return;
+          const size = Number(message.size);
+          if (!Number.isInteger(size) || size <= 0 || size > MAX_SIZE) return send({ type: "error", error: "This map is too large to play." });
+          this.sides = Math.min(4, Math.max(2, Math.trunc(Number(message.sides) || 2)));
+          this.title = String(message.title ?? "").slice(0, 120);
+          this.map = String(message.map ?? "").slice(0, 40) || null;
+          // Seats the new map does not have become watchers.
+          for (const seated of this.players) if (seated.side !== null && seated.side >= this.sides) seated.side = null;
+          upload = { bytes: new Uint8Array(size), at: 0, replacing: true };
         } else if (message.type === "start") {
-          if (!player.host || this.started || !this.replay) return;
+          if (!player.host || this.started || !this.replay || upload) return;
           if (!this.everySideSeated()) return send({ type: "error", error: "Each side needs a player." });
           this.start();
         } else if (message.type === "command") {
@@ -172,6 +209,8 @@ export class MatchRoom {
           if (Array.isArray(message.production) && message.production.length) entry.production = message.production.slice(0, 8);
           if (typeof message.message === "string" && message.message.trim()) entry.message = message.message.trim().slice(0, 200);
           if (message.peace === true) entry.peace = true;
+          if (this.mode === "setup" && Array.isArray(message.place) && message.place.length)
+            entry.place = message.place.slice(0, MAX_PLACES).filter((move) => Array.isArray(move) && move.length === 4 && move.every(Number.isFinite));
           if (Object.keys(entry).length > 1) this.queue.push(entry);
         } else if (message.type === "surrender") {
           if (this.started && player.side !== null) this.queue.push({ side: player.side, surrender: true });
@@ -243,6 +282,10 @@ export class MatchRoom {
         sides: this.sides,
         title: this.title,
         started: this.started,
+        kind: this.kind,
+        mode: this.mode,
+        map: this.map,
+        seconds: this.seconds,
       });
   }
 
@@ -265,12 +308,14 @@ export class MatchRoom {
 
   start() {
     this.started = true;
+    // TABS opens with its 30-second setup, which takes the place of the wait.
+    const delay = this.mode === "setup" ? 0 : START_DELAY_MS;
     this.broadcastRoom();
-    this.broadcast({ type: "start", delay: START_DELAY_MS });
+    this.broadcast({ type: "start", delay });
     this.timer = setTimeout(() => {
       this.turn();
       this.timer = setInterval(() => this.turn(), TURN_MS);
-    }, START_DELAY_MS);
+    }, delay);
   }
 
   turn() {

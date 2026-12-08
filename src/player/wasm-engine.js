@@ -91,5 +91,19 @@ export async function loadEngine(wasm, write) {
     liveFog(side) {
       if (call(() => exports.live_fog(side)) !== 0) throw new Error(message());
     },
+    /** Writes the water and bridges of the battlefield, or returns false when this
+     * copy of the engine predates it. */
+    liveTerrain() {
+      if (typeof exports.live_terrain !== "function") return false;
+      if (call(() => exports.live_terrain()) !== 0) throw new Error(message());
+      return true;
+    },
+    /** Writes each side's territory and the outlines of the ground not its own, or
+     * returns false when this copy of the engine predates it. */
+    liveRegions() {
+      if (typeof exports.live_regions !== "function") return false;
+      if (call(() => exports.live_regions()) !== 0) throw new Error(message());
+      return true;
+    },
   };
 }

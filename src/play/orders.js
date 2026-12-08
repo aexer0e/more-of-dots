@@ -20,27 +20,208 @@ export const PICK_RADIUS = 15;
 const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const whole = (point) => [Math.trunc(point[0]), Math.trunc(point[1])];
 
-/** Adds the pointer's position to a gesture when it is far enough from the last waypoint. */
-export function extendGesture(gesture, point) {
-  if (distance(gesture.at(-1), point) >= WAYPOINT_SPACING) gesture.push(point);
+/** Adds the pointer's position to a gesture when it is far enough from the last
+ * waypoint: `spacing` map pixels, 24 as in the game unless the view is zoomed in. */
+export function extendGesture(gesture, point, spacing = WAYPOINT_SPACING) {
+  if (distance(gesture.at(-1), point) >= spacing) gesture.push(point);
+}
+
+/** A drawn route that ends where the pointer is: its waypoints, and the pointer's
+ * position when it is not on the last waypoint. */
+export function routeTo(points, end) {
+  return distance(points.at(-1), end) >= 1 ? [...points, end] : points;
 }
 
 /** Orders for units following a drawn route; `route[0]` is where the drag began.
+ * Each unit follows the route moved by its offset from the group's pivot, taken where
+ * the units stood when the drag began (`anchors`, id → position): the unit the drag
+ * began on, or else the group's centre. Units moving while the route is drawn so
+ * keep its end under the pointer. Without anchors, as in the game, each unit's
+ * offset is its current position's from the drag's start.
  * With `shared` (the big maps) every unit's waypoints are its whole position plus the
  * same whole offsets, at most a pixel from the game's rounding, so that a big group
- * travels as one route and a list of units (see packOrders). */
-export function routeOrders(units, route, shared = false) {
+ * travels as one route and a list of units (see packOrders). `terrain` (readTerrain)
+ * moves each unit's crossings of water onto a bridge nearby (see overBridges). */
+export function routeOrders(units, route, shared = false, { anchors = null, pivot = null, terrain = null } = {}) {
   const orders = new Map();
-  const [ox, oy] = route[0];
-  const offsets = shared ? route.slice(1).map(([x, y]) => whole([x - ox, y - oy])) : null;
-  for (const unit of units) {
-    const [ux, uy] = unit.position;
-    if (shared) {
+  if (!units.length) return orders;
+  const start = (unit) => anchors?.get(unit.id) ?? unit.position;
+  const centre = pivot ?? (anchors ? centroid(units.map(start)) : route[0]);
+  if (shared) {
+    // One route for the whole group, the pivot's (with its crossings over bridges),
+    // as whole offsets from the pivot that every unit adds to where it stood.
+    const path = terrain ? overBridges([centre, ...route.slice(1)], terrain) : route;
+    const offsets = path.slice(1).map(([x, y]) => whole([x - centre[0], y - centre[1]]));
+    for (const unit of units) {
       const [sx, sy] = whole(unit.position);
-      orders.set(unit.id, [[sx, sy], ...offsets.map(([dx, dy]) => [sx + dx, sy + dy])]);
-    } else orders.set(unit.id, [whole(unit.position), ...route.slice(1).map(([x, y]) => whole([x + ux - ox, y + uy - oy]))]);
+      const [ax, ay] = whole(start(unit));
+      orders.set(unit.id, [[sx, sy], ...offsets.map(([dx, dy]) => [ax + dx, ay + dy])]);
+    }
+    return orders;
+  }
+  for (const unit of units) {
+    const [ax, ay] = start(unit);
+    const [dx, dy] = anchors ? [ax - centre[0], ay - centre[1]] : [ax - route[0][0], ay - route[0][1]];
+    let path = route.slice(1).map(([x, y]) => [x + dx, y + dy]);
+    if (terrain) path = overBridges([unit.position, ...path], terrain).slice(1);
+    orders.set(unit.id, [whole(unit.position), ...path.map(whole)]);
   }
   return orders;
+}
+
+const centroid = (points) => [points.reduce((sum, p) => sum + p[0], 0) / points.length, points.reduce((sum, p) => sum + p[1], 0) / points.length];
+
+// Bridges -------------------------------------------------------------------------
+
+/** A crossing of water this close to a bridge, in map pixels, goes over the bridge. */
+export const BRIDGE_SNAP = 64;
+const LAND = 0,
+  WATER = 1,
+  BRIDGE = 2;
+
+/** The engine's terrain grid (`live_terrain`): its cell size, width and height, then a
+ * byte a cell, row-major: 0 land, 1 water, 2 bridge. Adds the bridges found in it. */
+export function readTerrain(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+    step = view.getUint32(0, true),
+    width = view.getUint32(4, true),
+    height = view.getUint32(8, true),
+    cells = bytes.subarray(12, 12 + width * height);
+  const terrain = { step, width, height, cells };
+  terrain.bridges = findBridges(terrain);
+  return terrain;
+}
+
+/** The terrain at a map point (land outside the map). */
+export function terrainAt(terrain, [x, y]) {
+  const cx = Math.floor(x / terrain.step),
+    cy = Math.floor(y / terrain.step);
+  if (cx < 0 || cy < 0 || cx >= terrain.width || cy >= terrain.height) return LAND;
+  return terrain.cells[cy * terrain.width + cx];
+}
+
+/** Each bridge as its two ends on the banks, `[[x, y], [x, y]]`: a connected patch of
+ * bridge cells, measured along its longest direction and carried on to the land. */
+export function findBridges(terrain) {
+  const { step, width, height, cells } = terrain,
+    seen = new Uint8Array(width * height),
+    bridges = [];
+  for (let start = 0; start < cells.length; start++) {
+    if (cells[start] !== BRIDGE || seen[start]) continue;
+    const patch = [start];
+    seen[start] = 1;
+    for (let i = 0; i < patch.length; i++) {
+      const at = patch[i],
+        x = at % width,
+        y = (at - x) / width;
+      for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) {
+        const next = ny * width + nx;
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height || seen[next] || cells[next] !== BRIDGE) continue;
+        seen[next] = 1;
+        patch.push(next);
+      }
+    }
+    const points = patch.map((at) => [((at % width) + 0.5) * step, (Math.floor(at / width) + 0.5) * step]);
+    const [mx, my] = centroid(points);
+    // The longest direction of the patch (its principal axis).
+    let sxx = 0,
+      syy = 0,
+      sxy = 0;
+    for (const [x, y] of points) (sxx += (x - mx) ** 2), (syy += (y - my) ** 2), (sxy += (x - mx) * (y - my));
+    const angle = Math.atan2(2 * sxy, sxx - syy) / 2,
+      axis = [Math.cos(angle), Math.sin(angle)];
+    let low = Infinity,
+      high = -Infinity;
+    for (const [x, y] of points) {
+      const along = (x - mx) * axis[0] + (y - my) * axis[1];
+      (low = Math.min(low, along)), (high = Math.max(high, along));
+    }
+    if (high - low < step * 3) continue;
+    // Each end goes on until it reaches land, so a unit there stands on the bank.
+    const end = (along, sign) => {
+      for (let more = 0; more <= 24; more += step) {
+        const point = [mx + axis[0] * (along + sign * more), my + axis[1] * (along + sign * more)];
+        if (terrainAt(terrain, point) === LAND) return [mx + axis[0] * (along + sign * (more + 4)), my + axis[1] * (along + sign * (more + 4))];
+      }
+      return [mx + axis[0] * along, my + axis[1] * along];
+    };
+    bridges.push([end(low, -1), end(high, 1)]);
+  }
+  return bridges;
+}
+
+/** Whether a straight leg keeps out of water (bridges count as dry). */
+function dry(terrain, a, b) {
+  const length = distance(a, b),
+    count = Math.max(1, Math.ceil(length / (terrain.step / 2)));
+  for (let i = 0; i <= count; i++) {
+    const t = i / count;
+    if (terrainAt(terrain, [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]) === WATER) return false;
+  }
+  return true;
+}
+
+const toSegment = ([px, py], [ax, ay], [bx, by]) => {
+  const dx = bx - ax,
+    dy = by - ay,
+    t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(px - ax - dx * t, py - ay - dy * t);
+};
+
+/** A route whose crossings of water go over a bridge when one is within BRIDGE_SNAP
+ * of the crossing: the route walks to the bridge's near end, crosses it, and goes on
+ * from its far end. A route that starts or ends in water (a ship, or a unit sent
+ * into the water on purpose) keeps that part, and a crossing no bridge is near
+ * stays as drawn. */
+export function overBridges(route, terrain) {
+  if (!terrain?.bridges?.length || route.length < 2) return route;
+  const spacing = terrain.step / 2;
+  // Walk the route in short steps, noting where it enters the water and where it
+  // comes out again.
+  let previous = null,
+    entry = null;
+  for (let leg = 0; leg + 1 < route.length; leg++) {
+    const [a, b] = [route[leg], route[leg + 1]],
+      count = Math.max(1, Math.ceil(distance(a, b) / spacing));
+    for (let i = leg ? 1 : 0; i <= count; i++) {
+      const t = i / count,
+        point = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
+        wet = terrainAt(terrain, point) === WATER;
+      if (!entry && wet) {
+        // Starting in water: the unit is a ship, and its route is left alone.
+        if (!previous) return route;
+        entry = { leg, at: previous, samples: [point] };
+      } else if (entry && wet) entry.samples.push(point);
+      else if (entry) {
+        const after = route.slice(leg + 1),
+          crossing = snapCrossing(route.slice(0, entry.leg + 1), entry, point, after, terrain);
+        if (crossing) return [...crossing.before, ...overBridges(crossing.rest, terrain).slice(1)];
+        // No bridge near: this crossing stays as drawn, and the walk goes on.
+        entry = null;
+      }
+      previous = point;
+    }
+  }
+  return route;
+}
+
+/** The bridge for one crossing of water, or null: `before` is the route up to and
+ * over the bridge, and `rest` the route on from the bridge's far end. */
+function snapCrossing(prefix, entry, exit, after, terrain) {
+  const middle = entry.samples[Math.floor(entry.samples.length / 2)];
+  let best = null;
+  for (const bridge of terrain.bridges) {
+    const gap = toSegment(middle, bridge[0], bridge[1]);
+    if (gap <= BRIDGE_SNAP && (!best || gap < best.gap)) best = { gap, bridge };
+  }
+  if (!best) return null;
+  let [near, far] = best.bridge;
+  if (distance(entry.at, near) + distance(exit, far) > distance(entry.at, far) + distance(exit, near)) [near, far] = [far, near];
+  // Straight to the bridge and on to the next waypoint, or else by the banks where
+  // the drawn route met the water.
+  if (dry(terrain, prefix.at(-1), near) && dry(terrain, far, after[0])) return { before: [...prefix, near, far], rest: [far, ...after] };
+  if (dry(terrain, entry.at, near) && dry(terrain, far, exit)) return { before: [...prefix, entry.at, near, far], rest: [far, exit, ...after] };
+  return null;
 }
 
 /** Orders for units sent to a clicked point, keeping the group's shape (with `shared`,

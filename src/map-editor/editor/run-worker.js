@@ -43,7 +43,8 @@ self.onmessage = async ({ data }) => {
       // Territory, and so the front lines, exist from the first tick on.
       engine.liveStep(null);
       take();
-      postMessage({ kind: "opened", staticRecord, info: info() });
+      const terrain = engine.liveTerrain() ? take() : null;
+      postMessage({ kind: "opened", staticRecord, info: info(), terrain }, terrain ? [terrain.buffer] : []);
     } else if (data.kind === "steps") {
       for (const commands of data.steps) engine.liveStep(commands);
       postMessage({ kind: "frame", info: info(), chunk: data.draw ? frame() : null, fog: null });

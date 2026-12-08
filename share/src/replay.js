@@ -97,9 +97,11 @@ function topLevel(text) {
 const MODES = { "1v1": "1v1", "2v2": "2v2", v3: "3P", v4: "4P", experiment: "Experiment", avalanche: "Avalanche" };
 
 /// The match format: the replay's own mode, or, for free-for-all lobbies and older
-/// replays, its number of sides and players per side.
+/// replays, its number of sides and players per side. Games on maps with more than two
+/// colours can be saved as "1v1" or "2v2", so those modes count only with two sides.
 export function matchType(mode, sides, teamSize) {
-  if (MODES[mode]) return MODES[mode];
+  const twoSided = mode === "1v1" || mode === "2v2";
+  if (MODES[mode] && !(twoSided && sides > 2)) return MODES[mode];
   if (sides <= 2) return teamSize > 1 ? "2v2" : "1v1";
   return sides >= 4 ? "4P" : "3P";
 }

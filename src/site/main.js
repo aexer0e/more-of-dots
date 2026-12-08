@@ -791,7 +791,10 @@ function showHome() {
       <section class="stack" aria-labelledby="mine-title">${listHead("mine", "Your replays")}<div id="mine"></div></section>
       <section class="stack" aria-labelledby="all-title">${listHead("all", "All replays")}<div id="all"></div></section>
       <section class="stack" id="tournaments" aria-labelledby="tournaments-title"></section>
-      <button type="button" class="world-egg" id="world-egg" title="Play the world map" aria-label="Play the world map"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><circle cx="8" cy="8" r="6.4"/><ellipse cx="8" cy="8" rx="2.8" ry="6.4"/><path d="M1.6 8h12.8"/></svg></button>
+      <div class="foot-play">
+        <button type="button" class="world-egg" id="world-egg" title="Play the world map" aria-label="Play the world map"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><circle cx="8" cy="8" r="6.4"/><ellipse cx="8" cy="8" rx="2.8" ry="6.4"/><path d="M1.6 8h12.8"/></svg></button>
+        <a class="world-egg" href="play?new=experiment" title="Open an experiment room" aria-label="Open an experiment room"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true"><path d="M6 1.6h4M6.6 1.6v4.6L2.6 13a1 1 0 0 0 .9 1.4h9a1 1 0 0 0 .9-1.4l-4-6.8V1.6"/><path d="M4.4 10h7.2"/></svg></a>
+      </div>
     </main>`,
   );
   if (fresh) {
@@ -1447,6 +1450,8 @@ document.addEventListener("click", (event) => {
   if (!anchor || anchor.target || anchor.hasAttribute("download")) return;
   const url = new URL(anchor.href, location.href);
   if (url.origin !== location.origin || !url.pathname.startsWith(root) || /\.[a-z0-9]+$/i.test(url.pathname)) return;
+  // The play page is a page of its own (play.html), loaded as any other.
+  if (url.pathname.slice(root.length) === "play") return;
   event.preventDefault();
   if (url.pathname + url.search !== location.pathname + location.search) go(url.pathname.slice(root.length) + url.search);
 });

@@ -3,12 +3,14 @@
 // controls. Turns come from the match room every 15 ticks; the page simulates at
 // the game's 30 ticks a second and waits when the next turn has not arrived.
 import { decodeChunk } from "../player/frames.js";
-import { prepareMap } from "../player/map.js";
+import { moveCities, prepareMap } from "../player/map.js";
 import { frontLines } from "../player/frontline.js";
 import { Renderer } from "../player/local-renderer.js";
 import { iconFor, drawBars, barRects, drawStats } from "../player/overlays.js";
 import {
   PICK_RADIUS,
+  WAYPOINT_SPACING,
+  assign,
   clickOrders,
   packOrders,
   unpackGroups,
@@ -17,10 +19,13 @@ import {
   gatherOrders,
   inside,
   isLoop,
+  readTerrain,
   routeOrders,
+  routeTo,
   stopOrders,
 } from "./orders.js";
 import { MatchSound } from "./sound.js";
+import { CITY, DEFAULT_SECONDS, TURNS_A_SECOND, UNIT, applyPlacements, clump, placedRoot, readRegions, settle, setupFog, setupLayout, setupState, standing } from "./setup.js";
 import { SpriteBatch, SpriteCache } from "./sprites.js";
 import { UnitLayer, FLIP, DARK, TWICE, HEALTH, MORALE } from "./gl-units.js";
 
@@ -33,6 +38,9 @@ const PEACE_COOLDOWN = 1800;
 const ARROW_DRAG_PX = 4;
 // A right press that moves less than this is a click (confirm), not a pan.
 const RIGHT_CLICK_PX = 5;
+// A drawn route gains a waypoint every this many screen pixels, and at most every
+// 24 map pixels as in the game: zoomed in, a route follows the pointer closely.
+const WAYPOINT_SCREEN_PX = 16;
 export const colors = ["blue", "red", "purple", "orange"];
 export const sideRgb = [
   [0, 0, 255],
@@ -518,10 +526,16 @@ function smoothFog(points, [mw, mh]) {
 }
 
 export class Game {
-  constructor({ canvas, base, replay, frame, side, room, names, onEnd, onStatus }) {
+  constructor({ canvas, base, replay, frame, side, room, names, onEnd, onStatus, mode = "classic", setupTurns = DEFAULT_SECONDS * TURNS_A_SECOND }) {
     this.canvas = canvas;
     this.base = base;
     this.replay = replay;
+    // "setup": the match opens with the TABS setup (src/play/setup.js).
+    this.mode = mode;
+    // Turns the room sent before the simulation began (the TABS setup's), and how
+    // many the setup has.
+    this.turnBase = 0;
+    this.setupTurns = setupTurns;
     this.startFrame = frame;
     this.side = side;
     this.room = room;
@@ -573,18 +587,16 @@ export class Game {
       };
       this.worker.onerror = (event) => reject(new Error(event.message || "The game engine stopped."));
     });
-    this.worker.postMessage({ kind: "open", replay: this.replay, frame: this.startFrame, base: this.base });
-    const { staticRecord, info } = await opened;
+    const setup = this.mode === "setup" && this.startFrame === 0;
+    this.worker.postMessage({ kind: "open", replay: this.replay, frame: this.startFrame, base: this.base, regions: setup });
+    const result = await opened;
     this.worker.onmessage = ({ data }) => this.receive(data);
-    this.staticRecord = staticRecord;
-    this.info = info;
-    this.tick = this.queuedTicks = info.tick;
-    this.startFrame = info.tick;
-    this.mapSize = staticRecord.static_core.map_size;
-    this.sides = staticRecord.player_labels?.length || 2;
-    const surface = staticRecord.rendered_map_surface || staticRecord.source_map_surface;
-    const source = await createImageBitmap(await (await fetch(`data:image/png;base64,${surface}`)).blob());
-    this.renderer.texture("map", prepareMap(source, this.mapSize, staticRecord.static_core.city_positions, !!staticRecord.rendered_map_surface));
+    await this.opened(result);
+    if (setup) {
+      const regions = readRegions(result.regions),
+        root = await replayRoot(this.replay);
+      this.setup = { root, regions, layout: setupLayout(root, regions), moved: new Map(), selection: new Set(), turn: 0, press: null };
+    }
     await Promise.all([
       ...artwork().map(async (name) => this.renderer.texture(name, await bitmap(`${this.base}player-assets/${name}.png`))),
       // A panel without its artwork still works.
@@ -599,6 +611,7 @@ export class Game {
       this.firstFrame = resolve;
       this.request([]);
     });
+    if (this.destroyed) return;
     this.attach();
     // The simulation keeps time on a timer, which also runs (more slowly) in a
     // hidden tab; drawing follows the display.
@@ -610,6 +623,230 @@ export class Game {
     }, 10);
     this.loop = this.loop.bind(this);
     requestAnimationFrame(this.loop);
+  }
+
+  /** Takes in a match the engine has opened: its static record, terrain and map. */
+  async opened({ staticRecord, info, terrain }) {
+    this.staticRecord = staticRecord;
+    this.info = info;
+    this.terrain = terrain ? readTerrain(terrain) : null;
+    this.tick = this.queuedTicks = info.tick;
+    this.startFrame = info.tick;
+    this.mapSize = staticRecord.static_core.map_size;
+    this.sides = staticRecord.player_labels?.length || 2;
+    const surface = staticRecord.rendered_map_surface || staticRecord.source_map_surface;
+    const source = await mapBitmap(surface);
+    this.mapPicture = prepareMap(source, this.mapSize, staticRecord.static_core.city_positions, !!staticRecord.rendered_map_surface);
+    this.renderer.texture("map", this.mapPicture);
+  }
+
+  // TABS setup --------------------------------------------------------------------
+
+  /** Milliseconds left in the TABS setup, or null when there is none. */
+  setupLeft() {
+    if (!this.setup) return null;
+    if (!this.started) return this.setupTurns * TURN_TICKS * TICK_MS;
+    return Math.max(0, this.startAt + this.setupTurns * TURN_TICKS * TICK_MS - performance.now());
+  }
+
+  /** The setup's frame: this side's pieces where they now stand, the rest hidden. */
+  showSetup() {
+    const setup = this.setup;
+    if (!setup?.base) return;
+    this.state = setupState(setup.base, setup.layout, this.side, setup.moved);
+    this.fogState = this.side === null ? null : setupFog(setup.regions, this.side);
+    this.mineFor = null;
+    // Selected units show darker, as in the match.
+    this.selected = new Set([...setup.selection].filter((key) => typeof key === "number"));
+    void this.setupMap();
+  }
+
+  /** The map picture with the shown cities' patches of ground where they now stand. */
+  async setupMap() {
+    const setup = this.setup,
+      moves = [];
+    for (const city of setup.layout.cities) {
+      if (this.side !== null && city.side !== this.side) continue;
+      const from = setup.root.map.cities[city.index],
+        to = setup.moved.get(`c${city.index}`) ?? city.position;
+      if (Math.trunc(from[0]) !== Math.trunc(to[0]) || Math.trunc(from[1]) !== Math.trunc(to[1])) moves.push([from, to]);
+    }
+    const key = JSON.stringify(moves);
+    if (key === setup.mapKey) return;
+    setup.mapKey = key;
+    setup.raw ??= await mapBitmap(this.staticRecord.source_map_surface);
+    if (setup.mapKey !== key || this.setup !== setup) return;
+    this.renderer.texture("map", moves.length ? moveCities(this.mapPicture, setup.raw, this.mapSize, moves) : this.mapPicture);
+  }
+
+  /** Applies the turns of the setup as they come, then starts the match on the map it
+   * made: every page opens the engine again from the same layout. */
+  advanceSetup() {
+    const setup = this.setup;
+    if (setup.ending || !this.started || performance.now() < this.startAt) return;
+    while (setup.turn < this.setupTurns && this.turns.has(setup.turn)) {
+      const commands = this.turns.get(setup.turn);
+      this.turns.delete(setup.turn);
+      for (const entry of commands) {
+        if (entry.message) this.messages.push({ side: entry.side, text: entry.message, at: performance.now() });
+        if (!entry.place) continue;
+        applyPlacements(setup.layout, entry.side, entry.place, setup.regions, this.terrain);
+        // This side's own moves now stand in the layout, or were refused there. A piece
+        // moved again since keeps showing where it was put last.
+        if (entry.side === this.side)
+          for (const [kind, index, x, y] of entry.place) {
+            const key = kind === CITY ? `c${index}` : index,
+              shown = setup.moved.get(key);
+            if (shown && shown[0] === Math.trunc(x) && shown[1] === Math.trunc(y)) setup.moved.delete(key);
+          }
+      }
+      setup.turn++;
+      this.showSetup();
+    }
+    if (setup.turn < this.setupTurns) return void this.room?.need?.(setup.turn);
+    setup.ending = true;
+    void this.endSetup().catch((error) => this.onStatus?.(error.message));
+  }
+
+  async endSetup() {
+    const root = placedRoot(this.setup.root, this.setup.layout);
+    this.replay = new TextEncoder().encode(JSON.stringify(root));
+    const opened = new Promise((resolve, reject) => (this.reopened = { resolve, reject }));
+    this.worker.postMessage({ kind: "open", replay: this.replay, frame: 0, base: this.base });
+    await this.opened(await opened);
+    this.reopened = null;
+    this.paintCache = null;
+    this.turnBase = this.setupTurns;
+    this.fogState = null;
+    this.selected.clear();
+    this.gesture = null;
+    this.toTick = undefined;
+    this.setup = null;
+    this.request([]);
+  }
+
+  /** Where each of this side's pieces shows now, keyed by a unit's id, or "c" and a
+   * city's index. */
+  setupPieces() {
+    const setup = this.setup,
+      pieces = [];
+    for (const unit of setup.layout.units)
+      if (unit.side === this.side) pieces.push({ key: unit.id, kind: UNIT, index: unit.id, position: setup.moved.get(unit.id) ?? unit.position });
+    for (const city of setup.layout.cities)
+      if (city.side === this.side) pieces.push({ key: `c${city.index}`, kind: CITY, index: city.index, position: setup.moved.get(`c${city.index}`) ?? city.position });
+    return pieces;
+  }
+
+  /** A press during the setup, with the game's controls for orders, except that the
+   * pieces go there at once:
+   * - with nothing selected, a press on a piece drags it, and elsewhere draws a loop
+   *   that selects the pieces inside it (Shift adds to the selection);
+   * - with a selection, a drag from anywhere moves it by the drag, a click moves its
+   *   centre there, Ctrl-drag spreads its units along the drawn line, and Alt+click
+   *   packs them around the point. Then nothing is selected.
+   * Shift+click on a piece adds it to the selection or takes it away. */
+  setupDown(world, { shiftKey: shift, ctrlKey: ctrl, altKey: alt }) {
+    const setup = this.setup;
+    if (this.side === null || setup.ending) return;
+    const pieces = this.setupPieces();
+    let piece = null,
+      nearest = PICK_RADIUS * PICK_RADIUS;
+    for (const candidate of pieces) {
+      const d = (candidate.position[0] - world[0]) ** 2 + (candidate.position[1] - world[1]) ** 2;
+      if (d < nearest) (nearest = d), (piece = candidate);
+    }
+    const selected = pieces.filter((candidate) => setup.selection.has(candidate.key));
+    let mode;
+    if (shift && piece) {
+      if (setup.selection.has(piece.key)) setup.selection.delete(piece.key);
+      else setup.selection.add(piece.key);
+      return this.showSetup();
+    } else if (shift || (!selected.length && !piece)) mode = "lasso";
+    else if (!selected.length) mode = "move";
+    else mode = ctrl ? "line" : alt ? "clump" : "move";
+    const carried = mode === "move" ? (selected.length ? selected : [piece]) : selected;
+    setup.press = { mode, start: world, points: [world], shift, dragged: false, carried, selection: selected.length > 0 };
+    this.showSetup();
+  }
+
+  setupMove(world) {
+    const setup = this.setup,
+      press = setup.press;
+    if (!press) return;
+    const last = press.points.at(-1);
+    if (Math.hypot(world[0] - last[0], world[1] - last[1]) >= 4) press.points.push(world);
+    press.end = world;
+    press.dragged ||= Math.hypot(world[0] - press.start[0], world[1] - press.start[1]) > 3;
+    // A move or a line shows where the pieces would go.
+    if (press.dragged && (press.mode === "move" || press.mode === "line")) {
+      for (const [key, point] of this.setupTargets(press, world)) setup.moved.set(key, point);
+      this.showSetup();
+    }
+  }
+
+  /** Where a press sends the pieces it carries if it ends at `world`: key → point. */
+  setupTargets(press, world) {
+    const targets = new Map(),
+      units = press.carried.filter((piece) => piece.kind === UNIT);
+    if (press.mode === "move") {
+      // A drag moves by the drag; a click on the ground moves the centre there.
+      const pieces = press.carried,
+        anchor = press.dragged || !press.selection ? press.start : centroidOf(pieces.map((piece) => piece.position)),
+        [dx, dy] = [world[0] - anchor[0], world[1] - anchor[1]];
+      for (const piece of pieces) targets.set(piece.key, [piece.position[0] + dx, piece.position[1] + dy]);
+    } else if (press.mode === "line") {
+      const orders = formationOrders(units.map((piece) => ({ id: piece.key, position: piece.position })), [...press.points, world]);
+      for (const [key, points] of orders) targets.set(key, points.at(-1));
+    } else if (press.mode === "clump") {
+      const spots = clump(world, units.length),
+        columns = assign(units.map((piece) => spots.map((spot) => Math.hypot(piece.position[0] - spot[0], piece.position[1] - spot[1]))));
+      units.forEach((piece, row) => targets.set(piece.key, spots[columns[row]]));
+    }
+    return targets;
+  }
+
+  /** Ends a press during the setup (see setupDown). */
+  setupUp(world) {
+    const setup = this.setup,
+      press = setup.press;
+    if (!press) return;
+    setup.press = null;
+    // Pieces shown at a dragged place go back to where they were until settled.
+    for (const piece of press.carried) {
+      if (piece.position === setup.layout.units[piece.index]?.position || piece.position === setup.layout.cities[piece.index]?.position) setup.moved.delete(piece.key);
+      else setup.moved.set(piece.key, piece.position);
+    }
+    if (press.mode === "lasso") {
+      if (!press.shift) setup.selection.clear();
+      const loop = [...press.points, world];
+      if (press.dragged && loop.length > 2)
+        for (const piece of this.setupPieces()) if (inside(piece.position, loop)) setup.selection.add(piece.key);
+      return this.showSetup();
+    }
+    // With nothing selected, a click on a piece selects it.
+    if (press.mode === "move" && !press.selection && !press.dragged) {
+      setup.selection = new Set([press.carried[0].key]);
+      return this.showSetup();
+    }
+    if (press.mode === "line" && !press.dragged) return this.showSetup();
+    const targets = this.setupTargets(press, world);
+    setup.selection.clear();
+    if (setup.ending || !targets.size) return this.showSetup();
+    // Each piece takes the nearest free place on this side's ground to where it was sent.
+    const positions = standing(setup.layout);
+    for (const [key, point] of setup.moved) positions.set(key, point);
+    const kinds = new Map(press.carried.map((piece) => [piece.key, piece]));
+    const wanted = new Map([...targets].map(([key, point]) => [key, [kinds.get(key).kind, point]]));
+    const placed = settle(wanted, positions, setup.regions, this.terrain, this.side),
+      place = [];
+    for (const [key, point] of placed) {
+      if (!point) continue;
+      const piece = kinds.get(key);
+      setup.moved.set(key, point);
+      place.push([piece.kind, piece.index, ...point]);
+    }
+    if (place.length) this.room.send({ type: "command", place });
+    this.showSetup();
   }
 
   // Simulation ------------------------------------------------------------------
@@ -626,6 +863,7 @@ export class Game {
     this.inflight.clear();
     this.panel = this.production = false;
     this.chat = null;
+    if (this.setup) this.setup.press = null;
     if (this.worker && !this.busy) this.request([]);
   }
 
@@ -633,6 +871,12 @@ export class Game {
   start(delay) {
     this.started = true;
     this.startAt = performance.now() + delay;
+  }
+
+  /** The music starts with play: after the wait before a match, and after a setup. */
+  startMusic() {
+    if (this.musicStarted) return;
+    this.musicStarted = true;
     this.sound.start();
   }
 
@@ -664,13 +908,15 @@ export class Game {
 
   async receive(data) {
     if (data.kind === "error") {
+      if (this.reopened) this.reopened.reject(new Error(data.error));
       this.onStatus?.(data.error);
       return;
     }
+    if (data.kind === "opened") return this.reopened?.resolve(data);
     if (data.kind !== "frame") return;
     this.info = data.info;
     this.tick = data.info.tick;
-    if (data.fog) {
+    if (data.fog && !this.setup) {
       const outlines = data.fog.outlines.map((polygon) => smoothFog(polygon, this.mapSize));
       this.fogState = { ...data.fog, outlines };
     }
@@ -682,22 +928,30 @@ export class Game {
       // The ticks of the previous frame and this one, between which units are drawn.
       this.fromTick = this.toTick ?? frames[0].frame;
       this.toTick = frames[0].frame;
-      this.state = frames[0];
-      this.sound.frame(this.state, this.side);
+      if (this.setup) {
+        // The setup shows its own frame, built from this one.
+        this.setup.base = frames[0];
+        this.showSetup();
+      } else {
+        this.state = frames[0];
+        this.sound.frame(this.state, this.side);
+      }
     }
     this.busy = false;
     this.firstFrame?.();
     this.firstFrame = null;
     const relative = this.tick - this.startFrame;
-    if (this.started && relative > 0 && relative % TURN_TICKS === 0)
-      this.room?.send({ type: "hash", turn: relative / TURN_TICKS, hash: this.info.hash });
+    if (this.started && !this.setup && relative > 0 && relative % TURN_TICKS === 0)
+      this.room?.send({ type: "hash", turn: relative / TURN_TICKS + this.turnBase, hash: this.info.hash });
     if (this.info.winner !== null && this.info.winner !== undefined && !this.ended) this.finish(this.info.winner === this.side ? 1 : this.side === null ? -1 : 0);
   }
 
   /** Simulates the ticks that are due, up to the next turn the room has not sent. */
   advance(elapsed) {
+    if (this.setup) return this.advanceSetup();
     if (!this.started || this.ended || performance.now() < this.startAt) return;
-    const behind = this.received - Math.floor((this.queuedTicks - this.startFrame) / TURN_TICKS);
+    this.startMusic();
+    const behind = this.received - this.turnBase - Math.floor((this.queuedTicks - this.startFrame) / TURN_TICKS);
     // A page that fell behind (a hidden tab, a slow machine) catches up quickly.
     const rate = behind > 20 ? 120 : behind > 4 ? 8 : behind >= 2 ? 1.5 : 1;
     this.budget = Math.min(this.budget + (elapsed / TICK_MS) * rate, 240);
@@ -709,7 +963,7 @@ export class Game {
       if (relative % TURN_TICKS === 0) {
         // Each batch ends at a turn so the state can be compared with the other pages.
         if (steps.length) break;
-        const turn = relative / TURN_TICKS;
+        const turn = relative / TURN_TICKS + this.turnBase;
         if (!this.turns.has(turn)) {
           // A local match makes its turns when they are due.
           this.room?.need?.(turn);
@@ -888,11 +1142,15 @@ export class Game {
   attach() {
     const canvas = this.canvas;
     this.keys = new Set();
-    canvas.addEventListener("contextmenu", (event) => event.preventDefault());
-    canvas.addEventListener("pointerdown", (event) => this.pointerDown(event));
-    canvas.addEventListener("pointermove", (event) => this.pointerMove(event));
-    canvas.addEventListener("pointerup", (event) => this.pointerUp(event));
-    canvas.addEventListener("pointercancel", () => (this.gesture = null));
+    // Every listener goes when the match is destroyed (a lobby that changes its map
+    // makes a new one on the same canvas).
+    this.listening = new AbortController();
+    const signal = this.listening.signal;
+    canvas.addEventListener("contextmenu", (event) => event.preventDefault(), { signal });
+    canvas.addEventListener("pointerdown", (event) => this.pointerDown(event), { signal });
+    canvas.addEventListener("pointermove", (event) => this.pointerMove(event), { signal });
+    canvas.addEventListener("pointerup", (event) => this.pointerUp(event), { signal });
+    canvas.addEventListener("pointercancel", () => (this.gesture = null), { signal });
     canvas.addEventListener(
       "wheel",
       (event) => {
@@ -905,15 +1163,15 @@ export class Game {
         this.wheel -= steps;
         this.zoomAt(this.canvasPoint(event), -Math.sign(steps));
       },
-      { passive: false },
+      { passive: false, signal },
     );
-    addEventListener("keydown", (event) => this.keyDown(event));
+    addEventListener("keydown", (event) => this.keyDown(event), { signal });
     addEventListener("keyup", (event) => {
       this.keys.delete(event.code);
       // Orders made while Alt was held go out when it is released.
       if (event.key === "Alt" && this.started && !this.ended) this.confirm();
-    });
-    addEventListener("blur", () => this.keys.clear());
+    }, { signal });
+    addEventListener("blur", () => this.keys.clear(), { signal });
   }
 
   pointerDown(event) {
@@ -943,15 +1201,22 @@ export class Game {
     if (this.panel && this.panelClick(hud)) return;
     if (this.production && this.productionClick(hud, world)) return;
     if (!this.started || this.side === null || performance.now() < this.startAt) return;
+    if (this.setup) return this.setupDown(world, event);
     const unit = this.unitAt(world),
       shift = event.shiftKey;
     if (unit) {
       if (shift) this.selected.add(unit.id);
       else if (!this.selected.has(unit.id)) this.selected = new Set([unit.id]);
     }
+    // Where the selected units stand now: a route keeps its end under the pointer
+    // however they move while it is drawn.
+    const anchors = new Map(this.myUnits().filter((dot) => this.selected.has(dot.id)).map((dot) => [dot.id, dot.position]));
     this.gesture = {
       points: [world],
       end: world,
+      anchors,
+      pivot: unit ? unit.position : null,
+      spacing: this.waypointSpacing(),
       onUnit: !!unit,
       shift,
       formation: event.ctrlKey,
@@ -977,12 +1242,13 @@ export class Game {
       this.ratePreview = rateAt(this.toHud(point));
       return;
     }
+    if (this.setup?.press) return this.setupMove(this.toWorld(point));
     if (!this.gesture) return;
     const [cx, cy] = this.gesture.client;
     this.gesture.travel = Math.max(this.gesture.travel, Math.hypot(event.clientX - cx, event.clientY - cy));
     const world = this.toWorld(point);
     this.gesture.end = world;
-    extendGesture(this.gesture.points, world);
+    extendGesture(this.gesture.points, world, this.gesture.spacing);
   }
 
   pointerUp(event) {
@@ -998,6 +1264,7 @@ export class Game {
       this.ratePreview = null;
       return;
     }
+    if (this.setup?.press) return this.setupUp(this.toWorld(this.canvasPoint(event)));
     const gesture = this.gesture;
     this.gesture = null;
     if (!gesture || !this.state) return;
@@ -1007,7 +1274,7 @@ export class Game {
     if (this.shortArrow(gesture)) {
       if (!units.length) return;
       if (gesture.formation) return this.give(formationOrders(units, [gesture.points[0], gesture.end]), withhold);
-      return this.give(routeOrders(units, [gesture.points[0], gesture.end], this.shared), withhold);
+      return this.give(this.routeFor(units, gesture, [gesture.points[0], gesture.end]), withhold);
     }
     const dragged = gesture.points.length > 1;
     if (!dragged) {
@@ -1027,7 +1294,21 @@ export class Game {
     }
     if (!units.length) return;
     if (gesture.formation) return this.give(formationOrders(units, loop), withhold);
-    this.give(routeOrders(units, gesture.points, this.shared), withhold);
+    this.give(this.routeFor(units, gesture, routeTo(gesture.points, gesture.end)), withhold);
+  }
+
+  /** Orders along a drawn route: it ends where the pointer is, each unit keeps its
+   * place in the group as it stood when the drag began, and crossings of water near
+   * a bridge go over the bridge. */
+  routeFor(units, gesture, route) {
+    return routeOrders(units, route, this.shared, { anchors: gesture.anchors, pivot: gesture.pivot, terrain: this.terrain });
+  }
+
+  /** Map pixels between a drawn route's waypoints at the current zoom. */
+  waypointSpacing() {
+    const { vw, dpr } = this.renderer.frame,
+      perPixel = (this.mapSize[0] / (vw * this.renderer.view.zoom)) * (dpr || 1);
+    return Math.max(4, Math.min(WAYPOINT_SPACING, WAYPOINT_SCREEN_PX * perPixel));
   }
 
   /** Whether a gesture is an arrow drawn from a unit that ends before its first
@@ -1077,10 +1358,10 @@ export class Game {
   plan(gesture) {
     const units = this.myUnits().filter((dot) => this.selected.has(dot.id));
     if (!units.length || this.selecting(gesture, units)) return null;
-    if (this.shortArrow(gesture)) return (gesture.formation ? formationOrders : routeOrders)(units, [gesture.points[0], gesture.end], this.shared);
+    if (this.shortArrow(gesture)) return gesture.formation ? formationOrders(units, [gesture.points[0], gesture.end]) : this.routeFor(units, gesture, [gesture.points[0], gesture.end]);
     if (gesture.points.length < 2) return gesture.onUnit ? null : (gesture.withhold || this.keys.has("AltLeft") || this.keys.has("AltRight") ? gatherOrders : clickOrders)(units, gesture.end, this.shared);
     if (gesture.formation) return formationOrders(units, [...gesture.points, gesture.end]);
-    return routeOrders(units, [...gesture.points, gesture.end], this.shared);
+    return this.routeFor(units, gesture, routeTo(gesture.points, gesture.end));
   }
 
   keyDown(event) {
@@ -1210,6 +1491,7 @@ export class Game {
   // Drawing ---------------------------------------------------------------------
 
   loop(now) {
+    if (this.destroyed) return;
     if (this.state) this.paint(now);
     requestAnimationFrame(this.loop);
   }
@@ -1503,6 +1785,14 @@ export class Game {
         }
       else if (this.gesture.points.length > 1) r.line([...this.gesture.points, this.gesture.end], [0, 0, 0, 0.5], 5, 2);
     }
+    // The setup's selection loop or line, and its selected cities.
+    const press = this.setup?.press;
+    if (press?.dragged && (press.mode === "lasso" || press.mode === "line")) r.line([...press.points, press.end], [0, 0, 0, 0.5], 5, 2);
+    for (const key of this.setup?.selection || [])
+      if (typeof key === "string") {
+        const city = state.core.cities.find((entry) => entry.index === Number(key.slice(1)));
+        if (city) r.draws.push({ type: "circle", position: city.position, radius: 14, color: [0, 0, 0, 0.7], ring: 2 });
+      }
     r.lines(held, [0, 0, 0, 1], 3);
     if (options.stats) drawStats(r, state);
     if (options.players)
@@ -1652,6 +1942,8 @@ export class Game {
   }
 
   destroy() {
+    this.destroyed = true;
+    this.listening?.abort();
     clearInterval(this.clock);
     this.worker?.terminate();
     this.linesWorker?.terminate();
@@ -1693,3 +1985,18 @@ function arrowInto(lines, path, head = true) {
     lines.add3(end[0], end[1], end[0] + 9 * ux - side * 6 * uy, end[1] + 9 * uy + side * 6 * ux, end[0] + 12 * ux - side * 12 * uy, end[1] + 12 * uy + side * 12 * ux);
 }
 
+const centroidOf = (points) => [points.reduce((sum, p) => sum + p[0], 0) / points.length, points.reduce((sum, p) => sum + p[1], 0) / points.length];
+
+/** A base64 PNG as an image. */
+async function mapBitmap(base64) {
+  return createImageBitmap(await (await fetch(`data:image/png;base64,${base64}`)).blob());
+}
+
+/** A replay's JSON root, from plain or gzip bytes. */
+async function replayRoot(bytes) {
+  const text =
+    bytes[0] === 0x1f && bytes[1] === 0x8b
+      ? await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).text()
+      : new TextDecoder().decode(bytes);
+  return JSON.parse(text);
+}

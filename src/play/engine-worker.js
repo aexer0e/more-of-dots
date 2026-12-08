@@ -87,11 +87,25 @@ function fog(side, territory, ships, tick) {
 self.onmessage = async ({ data }) => {
   try {
     if (data.kind === "open") {
+      // A match opens again on the map its TABS setup made.
+      fogVersion = null;
+      fogTick = -Infinity;
       await open(data.replay, data.base);
       engine.liveStart(data.frame);
       let staticRecord = null;
       new RecordReader({ static: (record) => (staticRecord = record), chunk: () => {} }).push(take());
-      postMessage({ kind: "opened", staticRecord, info: info() });
+      const terrain = engine.liveTerrain() ? take() : null;
+      // The TABS setup needs each side's ground, which the first tick works out.
+      // This copy of the match is only shown during the setup, and then replaced.
+      let regions = null;
+      if (data.regions) {
+        engine.liveStep(null);
+        take();
+        if (!engine.liveRegions()) throw new Error("This page loaded an older game engine. Reload the page to update it.");
+        regions = take();
+      }
+      const transfer = [terrain?.buffer, regions?.buffer].filter(Boolean);
+      postMessage({ kind: "opened", staticRecord, info: info(), terrain, regions }, transfer);
     } else if (data.kind === "steps") {
       // Several ticks at once when the page is catching up; only the last is drawn.
       for (const commands of data.steps) engine.liveStep(commands);

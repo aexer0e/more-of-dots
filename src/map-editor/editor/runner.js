@@ -4,6 +4,7 @@
 // team's economy is shown. Production, surrender, peace and chat are not part of a
 // test match, and there is no fog of war.
 import { Game } from "../../play/game.js";
+import { readTerrain } from "../../play/orders.js";
 import { prepareMap } from "../../player/map.js";
 
 const COLORS = ["blue", "red", "purple", "orange"];
@@ -74,10 +75,11 @@ export class TestMatch extends Game {
       this.worker.onerror = (event) => reject(new Error(event.message || "The game engine stopped."));
     });
     this.worker.postMessage({ kind: "open", replay, base: this.base });
-    const { staticRecord, info } = await opened;
+    const { staticRecord, info, terrain } = await opened;
     this.worker.onmessage = ({ data }) => this.receive(data);
     this.staticRecord = staticRecord;
     this.info = info;
+    this.terrain = terrain ? readTerrain(terrain) : null;
     this.tick = this.queuedTicks = this.startFrame = info.tick;
     this.mapSize = staticRecord.static_core.map_size;
     this.sides = staticRecord.player_labels?.length || 2;

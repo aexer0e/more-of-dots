@@ -27,7 +27,9 @@ A player commands only their own side's units and cities. The engine ignores any
 The game's interface code was not available. The controls follow the game's help text and settings (left click, loop, Shift, Ctrl, Alt, Enter or right click, C, S, Space, I, wheel) and the orders recorded in the 1.4.1 replays of the published tournaments:
 
 - An order is the unit's position followed by its waypoints, in whole pixels. An empty order stops the unit.
-- A drawn route gains a waypoint each time the pointer is 24 pixels from the previous one. Each selected unit follows the route moved by its own offset from the point where the drag began. In the recorded replays every route's first leg is at least 24 pixels, also for groups, which rules out an offset from the group's centre.
+- A drawn route gains a waypoint each time the pointer moves 16 screen pixels from the previous one, and at most every 24 map pixels as in the game, so a route follows the pointer closely when zoomed in. It ends where the pointer is released, also between waypoints. In the game the route stops at the last waypoint and every route's first leg is at least 24 pixels.
+- Each selected unit follows the route moved by its offset from the group's pivot, taken where the units stood when the drag began: the unit the drag began on, or else the group's centre. So the route's end stays under the pointer however the units move while it is drawn, and the unit dragged from goes exactly there. In the game each unit's offset is from the point where the drag began, taken where it stands when the order is given.
+- A route that crosses water within 64 map pixels of a bridge goes over the bridge: to its near end, across, and on from its far end. A route that starts in water (a ship) or ends in it, and a crossing with no bridge near, stay as drawn. The page has the battlefield's water and bridges from the engine (`live_terrain`), and finds each bridge's ends from its cells (`findBridges` in `src/play/orders.js`).
 - A click sends each selected unit by the click's offset from the group's centre, so the group keeps its shape.
 - Alt+click sends every selected unit to the clicked point. Orders made while Alt is held are drawn in black and go out when Alt is released, or on Enter or right click.
 - A formation spreads the units evenly along the drawn line, ends included, and gives each slot to a unit so that the total distance is as small as possible. This matches 322 of 325 recorded formations.
@@ -44,6 +46,18 @@ Every page simulates the whole match, so the fog hides units only on screen.
 ## End of a match
 
 A side wins by the game's rule (capitals and 80% of the cities), when every other side has surrendered, or the match ends in peace when every remaining side offers it within 1800 ticks. **Download replay** saves the match: the original's commands up to the frame, then the players' commands. Simulating the saved replay ends in the same state as the match.
+
+## Experiment rooms
+
+A faint flask beside the globe at the foot of the home page opens an experiment room (`play?new=experiment`). Experiment rooms play TABS, for now their only mode. The host chooses the setup's length (15 to 120 seconds, 30 by default) and the map, in a grid of every Fahero and Zolamare map of the engine's deployment catalog with its classic layout (`src/play/catalog.js`). Each map's picture shows its starting units, cities and front line (`src/play/thumbnail.js`, which follows the engine's territory rule on cells twice its size). The room keeps the choice (`seconds` and `map` messages, `share/src/match.js`); a new map's replay goes to every page, a seat the new map does not have becomes a watcher, and every page makes its match again. The match starts from the map's first frame.
+
+### TABS
+
+TABS opens with a setup, 30 seconds unless the host chose otherwise, which starts at once instead of the usual 5-second wait; the music starts with play, after it. The simulation waits while each side moves its own units and cities anywhere on its own ground, the territory it holds at the start (`live_regions`), off water and mountains. A side sees only its own pieces, with the other sides' ground under fog, and a countdown shows at the top.
+
+The controls are the game's controls for orders, but the pieces go there at once. With nothing selected, a press on a piece drags it, a click selects it, and a press elsewhere draws a loop that selects the pieces inside it. With a selection, the next press does the move and then clears the selection: a drag from anywhere moves the selection by the drag, a click moves its centre there, Ctrl-drag spreads its units evenly along the drawn line (as a formation, each to the slot that keeps the total distance smallest), and Alt+click packs its units in a clump around the point. Shift+click adds a piece to the selection or takes it away, and Shift-drag adds a loop's pieces. A unit keeps 1.05 times its size (25.2 pixels) between its centre and any other unit's, and cities keep 30 pixels apart: each piece goes to the nearest free place on the side's ground within 60 pixels of where it was sent, or stays. A moved city takes its patch of ground with it on the map picture (`moveCities` in `src/player/map.js`).
+
+Moves go to the room as `place: [[kind, index, x, y]]` and show at once on the page that made them. Every page applies the moves of each turn to the same layout with the same checks (`applyPlacements` in `src/play/setup.js`): a move off the side's ground, or onto another piece as they stand once the turn's moves are made, is refused, so a group can move into its own old places. All pages end with the same map. Then every page opens the engine again on that map and the match runs from its first frame, with the turns after the setup. Watchers see every side's pieces. The saved replay records the map as the setup left it.
 
 ## Big maps
 
@@ -104,4 +118,6 @@ VITE_SHARE_API=http://127.0.0.1:8788 npx vite build --config vite.site.config.ts
 
 Rename `build/play-site/site.html` to `index.html`, and copy `engine/replay-sim.wasm` and the `maps`, `audio` and `tournaments` folders of a full site build into it. `.claude/launch.json` has `play-site` (the files on port 4176, served by `scripts/serve-site.mjs`, which answers `play` with `play.html` as the hosted site does) and `play-rooms` (`wrangler dev` of the share worker on port 8788).
 
-Deploying needs the share worker deployed with its `MatchRoom` Durable Object (`wrangler.jsonc` declares it).
+Deploying needs the share worker deployed with its `MatchRoom` Durable Object (`wrangler.jsonc` declares it). Experiment rooms and TABS need the worker from this version: an older one ignores the mode and map messages and drops the moves.
+
+`node scripts/build-site.mjs` with `VITE_SHARE_API=http://127.0.0.1:8788` builds the whole site, play page included, against the local worker; `hosted-player` in `.claude/launch.json` serves `build/site` on port 4177.

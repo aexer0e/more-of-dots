@@ -1,4 +1,5 @@
 import { drawStatGraphs } from "./stats-graph.js";
+import { SIDE_NAMES, SIDE_RGB } from "../shared/sides.js";
 
 export const displayOptions = [
   ["orders", "Orders", true],
@@ -9,14 +10,10 @@ export const displayOptions = [
   ["stats", "Stats", true],
   ["produce", "City connections", false],
   ["players", "Player names", true],
+  ["graphs", "Stat graphs", false],
 ];
-export const teamColors = ["blue", "red", "purple", "orange"];
-const rgb = [
-  [0, 0, 255],
-  [255, 0, 0],
-  [156, 0, 187],
-  [255, 140, 57],
-];
+export const teamColors = SIDE_NAMES;
+const rgb = SIDE_RGB;
 export function iconFor(dot) {
   if (dot.ship_timer > 0) return ["ship_icon", [32, 26]];
   if (dot.water_timer > 0) return ["water_icon", [32, 31]];
@@ -95,8 +92,79 @@ export function drawProduction(renderer, state) {
           );
     }
 }
-/** With a stat history and a renderer that draws HUD shapes, the stats are graphs
- * of the last minute (stats-graph.js); otherwise they are the game's counters. */
+/** The game's short numbers: three significant digits with k or M, as 304k, 54.9k, 1.70k. */
+export function compact(value) {
+  const v = Math.max(0, value || 0);
+  if (v < 1000) return String(Math.round(v));
+  for (const [unit, size] of [["M", 1e6], ["k", 1e3]]) {
+    if (v < size) continue;
+    const scaled = v / size,
+      digits = scaled >= 100 ? 0 : scaled >= 10 ? 1 : 2,
+      text = scaled.toFixed(digits);
+    // 999.5k rounds up to the next unit.
+    if (unit === "k" && Number(text) >= 1000) return `${(v / 1e6).toFixed(2)}M`;
+    return `${text}${unit}`;
+  }
+}
+
+/** The label lines of a side, in 1920 by 1080 HUD pixels from its territory centre.
+ * Kept in step with frame_draws.rs (territory_labels). */
+export const LABEL = {
+  name: { y: -57, size: 48, step: 46 },
+  troops: { y: 0, size: 64, icon: "swords_icon", iconSize: [52, 50] },
+  funds: { y: 53, size: 40, icon: "coin_icon", iconSize: [32, 32] },
+  casualties: { y: 89, size: 40, icon: "cross_icon", iconSize: [30, 30] },
+};
+
+/** A side's text lines for the territory label: troops, funds with income, casualties. */
+export function labelLines(state, side) {
+  const economy = state.core.economy?.fields || {},
+    income = economy.zasdxz?.[side]?.[0] || 0,
+    funds = Math.round(economy.zrtyz?.[side] || 0);
+  return {
+    troops: compact((state.core.strength?.[side] || 0) * 100),
+    funds: `${funds} (${income < 0 ? "-" : "+"}${Math.abs(Math.round(income))})`,
+    casualties: compact((state.core.troop_casualties?.[side] || 0) * 100),
+  };
+}
+
+/** Each side's name and stats at the centre of its territory, as the game draws them
+ * since 1.5.1, for every side that still has units. `labels` are the static record's name images ({ key, size, side, slot }). */
+export function drawTerritoryLabels(renderer, state, mapSize, options, labels = []) {
+  const [mw, mh] = mapSize,
+    unit = mw / 1920,
+    centres = state.core.centres || [];
+  const alive = new Set(state.dots.filter((dot) => dot?.health > 0).map((dot) => dot.color));
+  for (const [side, centre] of centres.entries()) {
+    // A side without units is out of the match; its cities may still hold territory.
+    if (!centre || !alive.has(side)) continue;
+    const [cx, cy] = centre,
+      color = rgb[side] || [200, 200, 200],
+      at = (y) => [cx / mw, 1 - (cy + y * unit) / mh];
+    if (options.players) {
+      const names = labels.filter((label) => label.side === side);
+      for (const [index, label] of names.entries()) {
+        const scale = (LABEL.name.size / 60) * unit,
+          y = LABEL.name.y - (names.length - 1 - index) * LABEL.name.step;
+        renderer.image(label.key, [cx, cy + y * unit], [label.size[0] * scale, label.size[1] * scale]);
+      }
+    }
+    if (options.stats) {
+      const lines = labelLines(state, side);
+      for (const name of ["troops", "funds", "casualties"]) {
+        const line = LABEL[name];
+        renderer.text(`${side}${name}`, lines[name], at(line.y), color, "center", line.size, 1.5, {
+          world: true,
+          icon: line.icon,
+          iconSize: line.iconSize,
+        });
+      }
+    }
+  }
+}
+
+/** The stat graphs of the last minutes (stats-graph.js), or the game's old corner
+ * counters when the renderer draws no HUD shapes. */
 export function drawStats(renderer, state, history = null) {
   if (history && renderer.hudLine) return drawStatGraphs(renderer, state, history);
   const economy = state.core.economy?.fields || {},

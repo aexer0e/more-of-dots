@@ -4,7 +4,10 @@
 export const BINARY_FRAMES = 1,
   JSON_LINES = 2,
   // The big-map engine's live frames (engine/mass-sim: live_lite_chunk), uncompressed.
-  LITE_FRAMES = 3;
+  LITE_FRAMES = 3,
+  // Binary frames with outlines as 2.5 px steps, sent only for sides that changed,
+  // and small directions (engine/replay-sim since 1.5.1 support).
+  COMPACT_FRAMES = 4;
 const MAGIC = "WODFRM1\n",
   STATIC_RECORD = 1,
   CHUNK_RECORD = 2,
@@ -101,7 +104,7 @@ export async function decodeChunk(buffer, staticRecord, reuse = null) {
   const frames =
     header.encoding === JSON_LINES
       ? text.decode(data).split("\n").filter(Boolean).map((line) => JSON.parse(line))
-      : decodeFrames(data, header, staticRecord, reuse);
+      : decodeFrames(data, header, staticRecord, reuse, header.encoding === COMPACT_FRAMES);
   if (frames.length !== header.frames.length) throw new Error("Replay chunk frames do not match its index.");
   return { start, frames, bytes: data.length };
 }
@@ -206,6 +209,7 @@ function decodeLite(bytes, header, staticRecord, reuse) {
       troop_casualties: core.troop_casualties,
       strength: core.strength,
       capitals: core.capitals,
+      centres: core.centres || [],
       city_positions: cityPositions,
       cities: reuse.cities,
       dead_dots: reuse.deaths,
@@ -214,7 +218,7 @@ function decodeLite(bytes, header, staticRecord, reuse) {
   };
 }
 
-function decodeFrames(bytes, header, staticRecord, reuse) {
+function decodeFrames(bytes, header, staticRecord, reuse, compact = false) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength),
     cityPositions = staticRecord.static_core?.city_positions || [];
   let at = 0;
@@ -223,9 +227,17 @@ function decodeFrames(bytes, header, staticRecord, reuse) {
     u32 = () => ((at += 4), view.getUint32(at - 4, true)),
     f32 = () => ((at += 4), view.getFloat32(at - 4, true)),
     f64 = () => ((at += 8), view.getFloat64(at - 8, true)),
-    vec = (read) => [read(), read()];
+    i16 = () => ((at += 2), view.getInt16(at - 2, true)),
+    i8 = () => view.getInt8(at++),
+    vec = (read) => [read(), read()],
+    // Compact frames: directions as 1/32767 steps, vibrations as steps of 1/1.5,
+    // outline points as steps of 2.5 px.
+    turn = compact ? () => i16() / 32767 : f32,
+    shake = compact ? () => i8() / 1.5 : f32,
+    point = compact ? () => i16() * 2.5 : f64;
   // Each frame repeats only what changed since the previous one in this chunk.
   const paths = new Map(),
+    bodies = new Map(),
     deaths = [],
     states = [];
   let contours = reuse?.contours ?? [],
@@ -239,26 +251,38 @@ function decodeFrames(bytes, header, staticRecord, reuse) {
       dots = [],
       directions = [];
     for (let i = 0, count = u16(); i < count; i++) {
-      const id = u16(),
-        color = u8(),
-        type = unitTypes[u8()],
-        flags = u8(),
-        terrain = terrains[u8()],
-        water_timer = u16(),
-        ship_timer = u16(),
-        x = f32(),
-        y = f32(),
-        health = f64(),
-        max_health = f32(),
-        morale = f32();
+      const id = u16();
+      // Compact frames write a unit that did not change since its last record in
+      // this chunk as a single byte.
+      let body = compact && u8() ? bodies.get(id) : null;
+      if (!body) {
+        body = {
+          color: u8(),
+          type: unitTypes[u8()],
+          flags: u8(),
+          terrain: terrains[u8()],
+          water_timer: u16(),
+          ship_timer: u16(),
+          x: f32(),
+          y: f32(),
+          health: f64(),
+          max_health: f32(),
+          morale: f32(),
+          turns: [turn(), turn(), turn(), turn(), turn(), turn()],
+          first_vibration: shake(),
+          second_vibration: shake(),
+        };
+        if (compact) bodies.set(id, body);
+      }
+      const { color, type, flags, terrain, water_timer, ship_timer, x, y, health, max_health, morale, turns } = body;
       if (reuse) {
         let direction = reuse.directions.get(id);
         if (!direction) reuse.directions.set(id, (direction = { id, facing: [0, 0], first_visual: [0, 0], visual: [0, 0] }));
-        direction.facing[0] = f32(), direction.facing[1] = f32();
-        direction.first_visual[0] = f32(), direction.first_visual[1] = f32();
-        direction.visual[0] = f32(), direction.visual[1] = f32();
-        direction.first_vibration = f32();
-        direction.second_vibration = f32();
+        direction.facing[0] = turns[0], direction.facing[1] = turns[1];
+        direction.first_visual[0] = turns[2], direction.first_visual[1] = turns[3];
+        direction.visual[0] = turns[4], direction.visual[1] = turns[5];
+        direction.first_vibration = body.first_vibration;
+        direction.second_vibration = body.second_vibration;
         directions.push(direction);
         let dot = reuse.dots.get(id);
         if (!dot) reuse.dots.set(id, (dot = { id, position: [x, y], from: [x, y], path: [] }));
@@ -288,11 +312,11 @@ function decodeFrames(bytes, header, staticRecord, reuse) {
       const position = [x, y];
       directions.push({
         id,
-        facing: vec(f32),
-        first_visual: vec(f32),
-        visual: vec(f32),
-        first_vibration: f32(),
-        second_vibration: f32(),
+        facing: [turns[0], turns[1]],
+        first_visual: [turns[2], turns[3]],
+        visual: [turns[4], turns[5]],
+        first_vibration: body.first_vibration,
+        second_vibration: body.second_vibration,
       });
       const length = u16();
       if (length !== 0xffff) paths.set(id, Array.from({ length }, () => vec(f32)));
@@ -316,10 +340,17 @@ function decodeFrames(bytes, header, staticRecord, reuse) {
     for (let i = 0, count = u16(); i < count; i++)
       deaths.push({ frame: u32(), color: u8(), type: unitTypes[u8()], ship: !!u8(), position: vec(f32) });
     const changes = u8();
-    if (changes & 1)
-      contours = Array.from({ length: u8() }, () =>
-        Array.from({ length: u16() }, () => Array.from({ length: u32() }, () => vec(f64))),
-      );
+    if (changes & 1) {
+      const sides = u8(),
+        previous = contours;
+      contours = new Array(sides);
+      for (let side = 0; side < sides; side++)
+        // Compact frames leave out the outline of a side whose cells did not change.
+        contours[side] =
+          compact && !u8()
+            ? previous[side] ?? []
+            : Array.from({ length: u16() }, () => Array.from({ length: u32() }, () => vec(point)));
+    }
     if (changes & 2) {
       const length = u32();
       core = JSON.parse(text.decode(bytes.subarray(at, at + length)));
@@ -337,6 +368,7 @@ function decodeFrames(bytes, header, staticRecord, reuse) {
         troop_casualties: core.troop_casualties,
         strength: core.strength,
         capitals: core.capitals,
+        centres: core.centres || [],
         city_positions: cityPositions,
         cities: cityPositions.map((position, i) => ({ position, color: core.city_colors[i] })),
         dead_dots: deaths.filter((death) => frame - death.frame < DEATH_WINDOW),

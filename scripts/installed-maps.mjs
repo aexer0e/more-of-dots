@@ -3,10 +3,14 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
-const mapFolders = ['fahero_maps', 'zolamare_maps', 'eronion_maps'];
+// custom_maps holds the game's free-for-all maps (map300.png to map800.png) beside
+// other images, so only its numbered maps count as official.
+const mapFolders = ['fahero_maps', 'zolamare_maps', 'eronion_maps', 'custom_maps'];
+const officialFile = (folder, name) => folder !== 'custom_maps' || /^map\d+\.png$/i.test(name);
+const familyLabel = (family) => (family === 'custom' ? 'FFA' : `${family[0].toUpperCase()}${family.slice(1)}`);
 // Bare numbers from older replays: 33, 37, 38 and 39 are in both Fahero and
 // Zolamare, and the game's numbered map table gives them to Zolamare.
-const numberedMapFolders = ['zolamare_maps', 'fahero_maps', 'eronion_maps'];
+const numberedMapFolders = ['zolamare_maps', 'fahero_maps', 'eronion_maps', 'custom_maps'];
 
 export async function readInstalledMaps(game) {
   const paths = new Map();
@@ -16,7 +20,7 @@ export async function readInstalledMaps(game) {
       const directory = path.join(root, 'assets', folder);
       const entries = await fs.readdir(directory, { withFileTypes: true }).catch(() => []);
       for (const entry of entries) {
-        if (!/\.png$/i.test(entry.name)) continue;
+        if (!/\.png$/i.test(entry.name) || !officialFile(folder, entry.name)) continue;
         const resolved = await fs.realpath(path.join(directory, entry.name)).catch(() => null);
         if (!resolved || !resolved.startsWith(root + path.sep)) continue;
         if (!(await fs.stat(resolved)).isFile()) continue;
@@ -51,7 +55,7 @@ export async function readInstalledMaps(game) {
         const parts = id.split('/');
         const family = parts[1]?.replace(/_maps$/, '');
         const label = id.startsWith('legacy:') ? `Map ${id.slice(7)}`
-          : `${family[0].toUpperCase()}${family.slice(1)} ${parts[2].replace(/^map|\.png$/g, '')}`;
+          : `${familyLabel(family)} ${parts[2].replace(/^map|\.png$/g, '')}`;
         return { mapKey: `vanilla:${id}`, mapLabel: label };
       }
       const surface = raw.custom_map?.map_surface ?? raw.map?.map_surface;

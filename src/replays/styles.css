@@ -280,5 +280,7 @@ button.winner-name { font-weight: var(--fw-bold); }
 .map-new-choice button { display: grid; gap: 2px; justify-items: center; min-height: 38px; padding: 7px 6px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--bg); color: var(--muted); font: inherit; font-weight: var(--fw-medium); cursor: pointer; }
 .map-new-choice button:hover { color: var(--text); }
 .map-new-choice button[aria-checked="true"] { background: var(--accent-soft); border-color: var(--accent-line); color: var(--text); }
+.map-new-choice.team-counts { grid-auto-flow: row; grid-template-columns: repeat(9, 1fr); gap: 4px; }
+.map-new-choice.team-counts button { min-height: 32px; padding: 4px 0; }
 .map-new-choice small { color: var(--muted); font-size: var(--fs-xs); font-weight: normal; }
 .map-new-actions { display: flex; justify-content: flex-end; }

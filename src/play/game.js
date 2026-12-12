@@ -2,6 +2,7 @@
 // battlefield as the replay player draws it, the fog of war, and the game's
 // controls. Turns come from the match room every 15 ticks; the page simulates at
 // the game's 30 ticks a second and waits when the next turn has not arrived.
+import { SIDE_NAMES, SIDE_RGB } from "../shared/sides.js";
 import { decodeChunk } from "../player/frames.js";
 import { moveCities, prepareMap } from "../player/map.js";
 import { frontLines } from "../player/frontline.js";
@@ -41,13 +42,8 @@ const RIGHT_CLICK_PX = 5;
 // A drawn route gains a waypoint every this many screen pixels, and at most every
 // 24 map pixels as in the game: zoomed in, a route follows the pointer closely.
 const WAYPOINT_SCREEN_PX = 16;
-export const colors = ["blue", "red", "purple", "orange"];
-export const sideRgb = [
-  [0, 0, 255],
-  [255, 0, 0],
-  [156, 0, 187],
-  [255, 140, 57],
-];
+export const colors = SIDE_NAMES;
+export const sideRgb = SIDE_RGB;
 const css = (rgb, alpha = 1) => `rgba(${rgb.join(",")},${alpha})`;
 const unitSprite = (dot) =>
   `${colors[dot.color]}_${dot.ship ? (dot.type === "tank" ? "heavy_ship" : "ship") : `${dot.type}_${dot.health / dot.max_health > 0.5 ? 100 : dot.health / dot.max_health > 0.15 ? 50 : 15}`}`;

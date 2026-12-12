@@ -132,6 +132,11 @@
 /* The team count fits beside its heading in the dock. */
 .mod-editor.mod-editor .dock-head .seg button { min-width: 20px; padding: 0 5px; }
 .mod-editor.mod-editor .dock-head { gap: 6px; }
+/* Up to ten teams: the count buttons take their own rows under the heading. */
+.mod-editor.mod-editor .dock-head:has([data-slot="teamcount"]) { flex-wrap: wrap; }
+.mod-editor.mod-editor .dock-head .seg[data-slot="teamcount"] { display: grid; grid-template-columns: repeat(5, 1fr); width: 100%; }
+.mod-editor.mod-editor .dock-head .seg[data-slot="teamcount"] button { justify-content: center; min-width: 0; padding: 0; }
+.mod-editor.mod-editor [data-slot="teamrows"] { max-height: 42vh; overflow-y: auto; }
 
 /* What the app's other stylesheets set and the editor does not want. */
 .mod-editor.mod-editor button { min-height: 0; min-width: 0; font-weight: inherit; }

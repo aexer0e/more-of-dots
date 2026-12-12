@@ -79,17 +79,14 @@ export class Renderer {
     fix = "left",
     fontSize = 60,
     outline = 1.5,
+    { world = false, icon = null, iconSize = null } = {},
   ) {
-    this.draws.push({
-      type: "text",
-      name,
-      text,
-      position,
-      color,
-      fix,
-      fontSize,
-      outline,
-    });
+    // `world` text follows the map when the player zooms; `icon` is an image drawn
+    // left of the text, the pair centred on the position.
+    const draw = { type: "text", name, text, position, color, fix, fontSize, outline };
+    if (world) draw.world = true;
+    if (icon) Object.assign(draw, { icon, iconSize });
+    this.draws.push(draw);
   }
   // HUD shapes are in 1920 by 1080 HUD pixels, like text, and ignore the map's
   // zoom. Colors are 0 to 255 with an optional alpha; `colors`, one per point,

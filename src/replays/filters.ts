@@ -1,15 +1,54 @@
+import { MAX_SIDES } from "../shared/sides.js";
+
+/** Free-for-all formats, by number of players: "3P" to "10P". */
+export const FFA_TYPES = Array.from({ length: MAX_SIDES - 2 }, (_, i) => `${i + 3}P`);
 // Match formats in the game's mode menu, in its order.
-export const MATCH_TYPES = ["1v1", "2v2", "3P", "4P", "Experiment", "Avalanche"];
-const GAME_MODES: Record<string, string> = { "1v1": "1v1", "2v2": "2v2", v3: "3P", v4: "4P", experiment: "Experiment", avalanche: "Avalanche" };
+export const MATCH_TYPES = ["1v1", "2v2", ...FFA_TYPES, "Experiment", "Avalanche"];
+const GAME_MODES: Record<string, string> = { "1v1": "1v1", "2v2": "2v2", experiment: "Experiment", avalanche: "Avalanche" };
 /** The match format: the replay's own mode or, for free-for-all lobbies and older
  * replays, its number of sides and players per side. Games on maps with more than two
  * colours can be saved as "1v1" or "2v2", so those modes count only with two sides.
+ * A free-for-all is named by its number of sides ("v3" and "v4" are older saved modes).
  * share/src/replay.js does the same. */
 export function matchType(mode: string | null | undefined, sides: number, teamSize: number): string {
   const twoSided = mode === "1v1" || mode === "2v2";
   if (mode && Object.hasOwn(GAME_MODES, mode) && !(twoSided && sides > 2)) return GAME_MODES[mode];
-  if (sides <= 2) return teamSize > 1 ? "2v2" : "1v1";
-  return sides >= 4 ? "4P" : "3P";
+  const saved = /^v(\d+)$/.exec(mode ?? "");
+  const count = sides > 2 ? sides : saved ? Number(saved[1]) : sides;
+  if (count <= 2) return teamSize > 1 ? "2v2" : "1v1";
+  return `${Math.min(count, MAX_SIDES)}P`;
+}
+/** Free-for-all formats count as one mode, FFA, whose player counts are chosen apart. */
+export const isFfaType = (type: string) => FFA_TYPES.includes(type);
+/** Whether a filter selection lets a value through: nothing chosen, or every value
+ * chosen, means no filter. The Mode and Map menus open with nothing checked. */
+export const allows = <T>(selected: Set<T>, value: T) => selected.size === 0 || selected.has(value);
+/** Whether a selection filters anything out of `total` values. */
+export const narrows = (selected: Set<unknown>, total: number) => selected.size > 0 && selected.size < total;
+/** A mode selection in a few words: "All", "1v1", "1v1, FFA 6P" or "3 modes". */
+export function modeSummary(selected: Set<string>): string {
+  if (!narrows(selected, MATCH_TYPES.length)) return "All";
+  const labels = modeLabels(selected);
+  return labels.length <= 2 ? labels.join(", ") : `${labels.length} modes`;
+}
+/** The Mode filter's groups: every format, with the free-for-alls as one entry. */
+export const MODE_GROUPS: { label: string; types: string[] }[] = [
+  { label: "1v1", types: ["1v1"] },
+  { label: "2v2", types: ["2v2"] },
+  { label: "FFA", types: FFA_TYPES },
+  { label: "Experiment", types: ["Experiment"] },
+  { label: "Avalanche", types: ["Avalanche"] },
+];
+/** The labels of a mode selection: FFA counts are folded into "FFA", "FFA 3P-4P" or "FFA 6P". */
+export function modeLabels(selected: Set<string>): string[] {
+  return MODE_GROUPS.flatMap((group) => {
+    const chosen = group.types.filter((type) => selected.has(type));
+    if (!chosen.length) return [];
+    if (group.label !== "FFA" || chosen.length === group.types.length) return [group.label];
+    const counts = chosen.map((type) => parseInt(type, 10));
+    const contiguous = counts.every((n, i) => i === 0 || n === counts[i - 1] + 1);
+    return [chosen.length === 1 ? `FFA ${chosen[0]}` : contiguous ? `FFA ${chosen[0]}-${chosen[chosen.length - 1]}` : `FFA ${counts.join(", ")}P`];
+  });
 }
 export type MapSource = "vanilla" | "custom";
 // Maps are either the game's own (vanilla) or player-made (custom).
@@ -55,8 +94,8 @@ export type ReplaySuggestion = PlayerSuggestion | MapSuggestion;
 export const normalize = (text: string) => text.trim().toLocaleLowerCase();
 
 export function matchesReplay(record: ReplayFilterRecord, filters: ReplayFilters, omit?: "player" | "map") {
-  return filters.enabledTypes.has(record.matchType)
-    && filters.sources.has(record.variant)
+  return allows(filters.enabledTypes, record.matchType)
+    && allows(filters.sources, record.variant)
     && record.durationSeconds >= filters.durationRange.min && record.durationSeconds <= filters.durationRange.max
     && (omit === "map" || !filters.mapKey || filters.mapKey === record.mapKey)
     && (omit === "player" || !filters.player || record.normalizedNames.includes(filters.player))
@@ -132,6 +171,7 @@ export function matchupTitle(players: { name: string; teamIndex?: number }[], be
   return teamNames(players).map((team) => team.join(within)).join(between);
 }
 
+/** A card's mode badge: that mode alone, or every mode again when it is the only one. */
 export function toggleMatchType(current: Set<string>, type: string) {
-  return current.size === 1 && current.has(type) ? new Set(MATCH_TYPES) : new Set([type]);
+  return current.size === 1 && current.has(type) ? new Set<string>() : new Set([type]);
 }

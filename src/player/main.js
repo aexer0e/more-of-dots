@@ -32,7 +32,7 @@ const icons = {
   drop: icon('<path d="M14 3.5H7A1.5 1.5 0 0 0 5.5 5v14A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V8Zm0 0V8h4.5M12 11v6m-2.5-2.5L12 17l2.5-2.5"/>'),
   open: icon('<path d="M3.5 7.5V18a1.5 1.5 0 0 0 1.5 1.5h14a1.5 1.5 0 0 0 1.5-1.5V9.5A1.5 1.5 0 0 0 19 8h-7l-2-2.5H5A1.5 1.5 0 0 0 3.5 7Z"/>'),
 };
-// Rail icons follow the order of displayOptions and their 1–8 shortcuts.
+// Rail icons follow the order of displayOptions and their 1–9 shortcuts.
 const layerIcons = {
   orders: '<path d="M5 19 19 5M10 5h9v9"/>',
   health:
@@ -43,6 +43,7 @@ const layerIcons = {
   icons: '<circle cx="12" cy="12" r="8"/><path d="m9 10 3 4 3-4"/>',
   produce: '<path d="M3 20V10l6 4v-4l6 4V5h5v15Z"/>',
   players: '<path d="M4 7V5h16v2M12 5v14M9 19h6"/>',
+  graphs: '<path d="M4 4v16h16M7 15l4-5 3 3 5-6"/>',
 };
 const speeds = [0.25, 0.5, 1, 2, 4, 8, 16];
 const speedLabel = (speed) => `${speed}×`;
@@ -624,7 +625,7 @@ addEventListener("keydown", (event) => {
   }
   if (event.repeat) return;
   if (
-    /^[1-8]$/.test(event.key) &&
+    /^[1-9]$/.test(event.key) &&
     !event.ctrlKey &&
     !event.altKey &&
     player.ready

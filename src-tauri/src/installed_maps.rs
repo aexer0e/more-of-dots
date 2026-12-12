@@ -9,12 +9,34 @@ use base64::Engine;
 use sha2::{Digest, Sha256};
 
 // These are the game's official asset folders, not a list of individual maps.
-const MAP_FOLDERS: [&str; 3] = ["fahero_maps", "zolamare_maps", "eronion_maps"];
+// custom_maps holds the game's free-for-all maps (map300.png to map800.png) beside
+// other images, so only its numbered maps count as official.
+const MAP_FOLDERS: [&str; 4] = ["fahero_maps", "zolamare_maps", "eronion_maps", "custom_maps"];
 /// Where a bare map number from an older replay is looked up, in order. Numbers
 /// 33, 37, 38 and 39 are in both Fahero and Zolamare, and the game's numbered map
 /// table gives them to Zolamare, so it is checked first. Every other number is in
 /// only one folder.
-pub(crate) const NUMBERED_MAP_FOLDERS: [&str; 3] = ["zolamare_maps", "fahero_maps", "eronion_maps"];
+pub(crate) const NUMBERED_MAP_FOLDERS: [&str; 4] = ["zolamare_maps", "fahero_maps", "eronion_maps", "custom_maps"];
+
+/// Whether an image in an official folder is an official map.
+fn official_file(folder: &str, name: &str) -> bool {
+    folder != "custom_maps" || numbered_map(name)
+}
+
+/// mapN.png, the name of a numbered map.
+fn numbered_map(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.strip_prefix("map").and_then(|rest| rest.strip_suffix(".png")).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// How a map family is labelled: the folder's name, except the free-for-all maps.
+fn family_label(folder: &str) -> Option<String> {
+    let family = folder.trim_end_matches("_maps");
+    if family == "custom" {
+        return Some("FFA".into());
+    }
+    Some(format!("{}{}", family.get(..1)?.to_uppercase(), &family[1..]))
+}
 
 #[derive(Default)]
 pub(crate) struct InstalledMaps {
@@ -32,7 +54,7 @@ impl InstalledMaps {
                 let Ok(entries) = fs::read_dir(root.join("assets").join(folder)) else { continue };
                 for entry in entries.flatten() {
                     let path = entry.path();
-                    if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("png")) {
+                    if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("png")) || !official_file(folder, &entry.file_name().to_string_lossy()) {
                         continue;
                     }
                     let Ok(resolved) = path.canonicalize() else { continue };
@@ -85,8 +107,7 @@ impl InstalledMaps {
                 format!("Map {number}")
             } else {
                 let parts = id.split('/').collect::<Vec<_>>();
-                let family = parts.get(1)?.trim_end_matches("_maps");
-                let family = format!("{}{}", family.get(..1)?.to_uppercase(), &family[1..]);
+                let family = family_label(parts.get(1)?)?;
                 let number = parts.last()?.trim_end_matches(".png").trim_start_matches("map");
                 format!("{family} {number}")
             };
@@ -197,6 +218,20 @@ mod tests {
         // Newer replays name the image, so Fahero 37 is still found by its path.
         let fahero = Some(("vanilla:assets/fahero_maps/map37.png".into(), "Fahero 37".into()));
         assert_eq!(maps.identity(Some("assets/fahero_maps/map37.png"), None), fahero);
+    }
+
+    #[test]
+    fn free_for_all_maps_in_custom_maps_are_official() {
+        let root = tempfile::tempdir().unwrap();
+        let custom = root.path().join("assets/custom_maps");
+        fs::create_dir_all(&custom).unwrap();
+        fs::write(custom.join("map800.png"), b"ten players").unwrap();
+        fs::write(custom.join("tutorial_map.png"), b"tutorial").unwrap();
+        let maps = InstalledMaps::read([root.path().to_path_buf()]);
+        let ffa = Some(("vanilla:assets/custom_maps/map800.png".into(), "FFA 800".into()));
+        assert_eq!(maps.identity(Some("800"), None), ffa);
+        assert_eq!(maps.identity(Some("assets/custom_maps/map800.png"), None), ffa);
+        assert_eq!(maps.event_label(Some("assets/custom_maps/tutorial_map.png"), None, true).as_deref(), Some("Custom"));
     }
 
     #[test]

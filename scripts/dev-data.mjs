@@ -1,3 +1,4 @@
+import { MAX_SIDES } from '../src/shared/sides.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -22,14 +23,14 @@ export function safeMapPath(root, value) {
 }
 const flatten = (p) => Array.isArray(p) ? p.map(flatten).filter(Boolean).join(' / ') : typeof p === 'object' && p ? flatten(p.username ?? p.name ?? p.display_name ?? p.displayName) : String(p ?? '').replace(/ \[.*\]$/, '').trim();
 export function replayNames(raw) {
-  const names = (raw.player_usernames ?? []).slice(0, 4).map(flatten);
+  const names = (raw.player_usernames ?? []).slice(0, MAX_SIDES).map(flatten);
   while (names.length < 2) names.push('');
   return names.map((name, i) => name || `Player ${i + 1}`);
 }
 // Every player with their side, as the desktop app lists them: 2v2 teammates are players of their own.
 export function replayPlayers(raw) {
   const players = [];
-  const sides = (raw.player_usernames ?? []).slice(0, 4);
+  const sides = (raw.player_usernames ?? []).slice(0, MAX_SIDES);
   sides.forEach((side, teamIndex) => {
     for (const member of Array.isArray(side) && side.length ? side : [side]) {
       players.push({ name: flatten(member) || `Player ${players.length + 1}`, teamIndex });

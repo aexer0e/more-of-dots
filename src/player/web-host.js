@@ -1,3 +1,4 @@
+import { SIDE_HEX } from "../shared/sides.js";
 // The browser's answer to the desktop player commands: the WebAssembly engine
 // simulates in a worker and its chunks are kept in memory as the engine wrote them.
 import { chunkHeader } from "./frames.js";
@@ -51,7 +52,7 @@ export async function gameAudio() {
 
 // The desktop engine renders player names with SDL_ttf. This draws the same
 // picture: the name in its side's colour over eight black copies as an outline.
-const sideColors = ["#0000ff", "#ff0000", "#9c00bb", "#ff8c39"];
+const sideColors = SIDE_HEX;
 function nameLabel(text, side) {
   const canvas = document.createElement("canvas"),
     context = canvas.getContext("2d"),

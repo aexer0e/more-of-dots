@@ -8,15 +8,45 @@ use crate::replay::UnitType;
 use crate::sim::Simulator;
 use std::collections::{HashMap, HashSet};
 
-const COLORS: [&str; 4] = ["blue", "red", "purple", "orange"];
-const RGB: [[i32; 3]; 4] = [[0, 0, 255], [255, 0, 0], [156, 0, 187], [255, 140, 57]];
+use crate::replay::{SIDE_COLORS as COLORS, SIDE_RGB as RGB};
 
 #[derive(Clone, Debug)]
 pub struct Label {
     pub key: String,
     pub width: f64,
     pub height: f64,
-    pub line: usize,
+    pub side: usize,
+    pub slot: usize,
+}
+
+/// A territory label line: offset from the centre and font size in 1920 by 1080 HUD
+/// pixels, and its icon with the icon's size. Kept in step with LABEL in overlays.js.
+struct LabelLine {
+    y: f64,
+    size: i32,
+    icon: &'static str,
+    icon_size: [f64; 2],
+}
+const NAME_Y: f64 = -57.0;
+const NAME_SIZE: f64 = 48.0;
+const NAME_STEP: f64 = 46.0;
+const TROOPS: LabelLine = LabelLine { y: 0.0, size: 64, icon: "swords_icon", icon_size: [52.0, 50.0] };
+const FUNDS: LabelLine = LabelLine { y: 53.0, size: 40, icon: "coin_icon", icon_size: [32.0, 32.0] };
+const CASUALTIES: LabelLine = LabelLine { y: 89.0, size: 40, icon: "cross_icon", icon_size: [30.0, 30.0] };
+
+/// The game's short numbers: three significant digits with k or M (compact in overlays.js).
+pub fn compact(value: f64) -> String {
+    let v = value.max(0.0);
+    if v < 1000.0 {
+        return format!("{}", v.round());
+    }
+    let (scaled, unit) = if v >= 1e6 { (v / 1e6, "M") } else { (v / 1e3, "k") };
+    let digits = if scaled >= 100.0 { 0 } else if scaled >= 10.0 { 1 } else { 2 };
+    let text = format!("{scaled:.digits$}");
+    if unit == "k" && text.parse::<f64>().unwrap_or(0.0) >= 1000.0 {
+        return format!("{:.2}M", v / 1e6);
+    }
+    format!("{text}{unit}")
 }
 
 pub struct FrameDraws {
@@ -46,7 +76,7 @@ struct Dot {
 }
 
 fn sprite_color(color: usize) -> &'static str {
-    COLORS[color.min(3)]
+    COLORS[color.min(COLORS.len() - 1)]
 }
 
 fn unit_sprite(dot: &Dot) -> String {
@@ -104,7 +134,7 @@ fn rect(draws: &mut Vec<Draw>, x1: f64, y1: f64, x2: f64, y2: f64, color: [f64; 
 }
 
 fn text(draws: &mut Vec<Draw>, name: &str, value: String, position: [f64; 2], color: [i32; 3], fix: &str) {
-    draws.push(Draw::Text { name: name.to_string(), text: value, position, color, fix: fix.to_string(), font_size: 60, outline: 1.5 });
+    draws.push(Draw::Text { name: name.to_string(), text: value, position, color, fix: fix.to_string(), font_size: 60, outline: 1.5, icon: None });
 }
 
 /// renderer.line: each smoothing pass subdivides in float32, as Math.fround does.
@@ -401,24 +431,18 @@ impl FrameDraws {
                 }
             }
         }
-        if self.layers.contains("stats") {
-            self.stats(&mut draws, sim, frame_f);
-        }
-        let view_scale = (self.width as f64 / world_w).min(self.height as f64 / world_h);
-        let (view_w, view_h) = (world_w * view_scale, world_h * view_scale);
-        if self.layers.contains("players") {
-            for label in &self.labels {
-                let (w, h) = (label.width * view_w / 1920.0, label.height * view_h / 1080.0);
-                image(
-                    &mut draws,
-                    &label.key,
-                    [(self.width as f64 - view_w) / 2.0 + view_w * 0.00313 + w / 2.0, (self.height as f64 - view_h) / 2.0 + view_h * (1.0 / 30.0 + label.line as f64 / 18.0)],
-                    [w, h],
-                    1.0,
-                    [1.0, 0.0],
-                    true,
-                    false,
-                );
+        // Free-for-alls show each side's name and stats on its territory, as the game
+        // does since 1.5.1. Two-colour matches keep the corner stats and name column.
+        if sim.replay.colors().len() > 2 {
+            if self.layers.contains("stats") || self.layers.contains("players") {
+                self.territory_labels(&mut draws, sim, world_w, world_h);
+            }
+        } else {
+            if self.layers.contains("stats") {
+                self.stats(&mut draws, sim, frame_f);
+            }
+            if self.layers.contains("players") {
+                self.name_column(&mut draws, world_w, world_h);
             }
         }
         if self.layers.contains("produce") {
@@ -454,6 +478,66 @@ impl FrameDraws {
         }
     }
 
+    /// Each side's name and stats at the centre of its territory, as the game draws
+    /// them since 1.5.1, for every side that still has units (drawTerritoryLabels in overlays.js).
+    fn territory_labels(&self, draws: &mut Vec<Draw>, sim: &Simulator, world_w: f64, world_h: f64) {
+        let unit = world_w / 1920.0;
+        for (side, centre) in sim.territory.centre_points().into_iter().enumerate() {
+            // A side without units is out of the match; its cities may still hold territory.
+            let Some(centre) = centre.filter(|_| sim.replay.units.iter().any(|u| u.owner == side && u.alive())) else { continue };
+            let (cx, cy) = (centre.x, centre.y);
+            if self.layers.contains("players") {
+                let names: Vec<&Label> = self.labels.iter().filter(|l| l.side == side).collect();
+                for (index, label) in names.iter().enumerate() {
+                    let scale = NAME_SIZE / 60.0 * unit;
+                    let y = NAME_Y - (names.len() - 1 - index) as f64 * NAME_STEP;
+                    simple_image(draws, &label.key, [cx, cy + y * unit], [label.width * scale, label.height * scale]);
+                }
+            }
+            if self.layers.contains("stats") {
+                let color = RGB[side.min(RGB.len() - 1)];
+                let income = sim.economy.balances.get(side).and_then(|b| b.first()).copied().unwrap_or(0.0);
+                let funds = sim.economy.funds.get(side).copied().unwrap_or(0.0).round();
+                let lines = [
+                    ("troops", compact(sim.strength.get(side).copied().unwrap_or(0) as f64 * 100.0), &TROOPS),
+                    ("funds", format!("{funds} ({}{})", if income < 0.0 { "-" } else { "+" }, income.round().abs()), &FUNDS),
+                    ("casualties", compact(sim.troop_casualties.get(side).copied().unwrap_or(0) as f64 * 100.0), &CASUALTIES),
+                ];
+                for (name, value, line) in lines {
+                    draws.push(Draw::Text {
+                        name: format!("{side}{name}"),
+                        text: value,
+                        position: [cx / world_w, 1.0 - (cy + line.y * unit) / world_h],
+                        color,
+                        fix: "center".into(),
+                        font_size: line.size,
+                        outline: 1.5,
+                        icon: Some((line.icon.to_string(), line.icon_size)),
+                    });
+                }
+            }
+        }
+    }
+
+    /// The players' names in a column at the top left, one line each, teams in order.
+    fn name_column(&self, draws: &mut Vec<Draw>, world_w: f64, world_h: f64) {
+        let view_scale = (self.width as f64 / world_w).min(self.height as f64 / world_h);
+        let (view_w, view_h) = (world_w * view_scale, world_h * view_scale);
+        for (line, label) in self.labels.iter().enumerate() {
+            let (w, h) = (label.width * view_w / 1920.0, label.height * view_h / 1080.0);
+            image(
+                draws,
+                &label.key,
+                [(self.width as f64 - view_w) / 2.0 + view_w * 0.00313 + w / 2.0, (self.height as f64 - view_h) / 2.0 + view_h * (1.0 / 30.0 + line as f64 / 18.0)],
+                [w, h],
+                1.0,
+                [1.0, 0.0],
+                true,
+                false,
+            );
+        }
+    }
+
     fn stats(&self, draws: &mut Vec<Draw>, sim: &Simulator, frame: f64) {
         let sides = sim.strength.len().max(1);
         let sides = if sim.strength.is_empty() { 2 } else { sides };
@@ -472,7 +556,7 @@ impl FrameDraws {
             } else {
                 "\u{25BA}"
             };
-            let color = RGB[side.min(3)];
+            let color = RGB[side.min(RGB.len() - 1)];
             let casualties = sim.troop_casualties.get(side).copied().unwrap_or(0) as f64;
             let strength = sim.strength.get(side).copied().unwrap_or(0) as f64;
             let funds = sim.economy.funds.get(side).copied().unwrap_or(0.0);

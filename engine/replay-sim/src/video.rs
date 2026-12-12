@@ -45,8 +45,7 @@ pub fn export(mut sim: Simulator, run: &RunOptions, options: &VideoOptions) -> R
         for (slot, label) in team.iter().enumerate() {
             let raster = text::player_name(label, side);
             let key = format!("player-{side}-{slot}");
-            // One line per player, teams in order.
-            labels.push(Label { key: key.clone(), width: raster.width as f64, height: raster.height as f64, line: labels.len() });
+            labels.push(Label { key: key.clone(), width: raster.width as f64, height: raster.height as f64, side, slot });
             artwork.push((key, straight_to_pixmap(&raster.rgba, raster.width, raster.height)));
         }
     }
@@ -154,8 +153,13 @@ fn dump_request(request: &Request) -> String {
             Draw::Image { name, position, size, alpha, direction, screen, flip_y } => {
                 serde_json::json!({"type":"image","name":name,"position":position,"size":size,"alpha":alpha,"direction":direction,"screen":screen,"flipY":flip_y})
             }
-            Draw::Text { name, text, position, color, fix, font_size, outline } => {
-                serde_json::json!({"type":"text","name":name,"text":text,"position":position,"color":color,"fix":fix,"fontSize":font_size,"outline":outline})
+            Draw::Text { name, text, position, color, fix, font_size, outline, icon } => {
+                let mut draw = serde_json::json!({"type":"text","name":name,"text":text,"position":position,"color":color,"fix":fix,"fontSize":font_size,"outline":outline});
+                if let Some((icon, size)) = icon {
+                    draw["icon"] = serde_json::json!(icon);
+                    draw["iconSize"] = serde_json::json!(size);
+                }
+                draw
             }
             Draw::Circle { position, radius, color } => serde_json::json!({"type":"circle","position":position,"radius":radius,"color":color}),
             Draw::Polygon { points, color } => serde_json::json!({"type":"polygon","points":points,"color":color}),

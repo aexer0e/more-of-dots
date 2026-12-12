@@ -5,8 +5,10 @@
 // 1 / (1 + d²)² to the side of its nearest unit within 90, and the strongest side
 // holds a cell (the later side on a tie).
 
+import { sidePalette } from "../shared/sides.js";
+
 const WIDTH = 240;
-const COLORS = ["#1e3cff", "#ff1e1e", "#9c00bb", "#ff8c1e"];
+const COLORS = sidePalette(["#1e3cff", "#ff1e1e", "#9c00bb", "#ff8c1e"]);
 const CELL = 20;
 
 const cache = new Map();
@@ -62,8 +64,9 @@ export function mapThumbnail(map, base) {
     cache.set(
       map.id,
       image(new URL(`maps/${map.path}`, base).href).then((picture) => {
-        // The game shows a 960-pixel picture on a 1600x900 battlefield, any other on 1920x1080.
-        const size = picture.naturalWidth === 960 ? [1600, 900] : [1920, 1080],
+        // The game shows a 960-pixel picture on a 1600x900 battlefield, the free-for-all
+        // maps' 3840-pixel pictures at their own size, and any other on 1920x1080.
+        const size = picture.naturalWidth === 960 ? [1600, 900] : picture.naturalWidth >= 3840 ? [picture.naturalWidth, picture.naturalHeight] : [1920, 1080],
           k = WIDTH / size[0],
           canvas = document.createElement("canvas");
         canvas.width = WIDTH;

@@ -10,6 +10,7 @@
 //
 // Coordinates are the game's: a 960 x 540 terrain image is played at 1600 x 900,
 // any other size at 1920 x 1080 (engine/replay-sim/src/replay.rs).
+import { SIDE_LABELS, SIDE_NAMES } from "../../shared/sides.js";
 import { Game } from "../../play/game.js";
 import { prepareMap } from "../../player/map.js";
 import { startingTerritory, shockIndexes } from "../lib/preview";
@@ -19,14 +20,16 @@ import { extract } from "./contours.js";
 let W = 960, H = 540, WORLD = [1600, 900], SCALE = 0.6;
 function setSize(width, height) {
   [W, H] = [width, height];
-  WORLD = width === 960 ? [1600, 900] : [1920, 1080];
+  // A 960 x 540 terrain covers a 1600 x 900 battlefield, the free-for-all maps' 3840 x 2160
+  // terrain is its own size, and any other covers 1920 x 1080.
+  WORLD = width === 960 ? [1600, 900] : width >= 3840 ? [width, height] : [1920, 1080];
   SCALE = W / WORLD[0];
 }
 export const TERRAIN = [
   ["Plains", "#A1C246"], ["Forest", "#388336"], ["River", "#279BFF"], ["Snow", "#E3F2F2"],
   ["Mud", "#784B23"], ["Sand", "#EEE3B0"], ["Hill", "#888A87"], ["Mountain", "#6D6B6F"],
 ];
-const COLORS = ["blue", "red", "purple", "orange"];
+const COLORS = SIDE_NAMES;
 const rgb = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
 const nameOf = (r, g, b) => TERRAIN.find(([, hex]) => { const c = rgb(hex); return c[0] === r && c[1] === g && c[2] === b; })?.[0] ?? "Terrain";
 export { shockIndexes };
@@ -1213,7 +1216,7 @@ export class MockupMap {
       map.motorised = map.infantry.map((team) => { const s = shockIndexes(team.length); return team.filter((_, i) => s.has(i)).reverse(); });
       map.infantry = map.infantry.map((team) => { const s = shockIndexes(team.length); return team.filter((_, i) => !s.has(i)); });
     }
-    const names = ["Blue", "Red", "Purple", "Orange"].slice(0, this.teams).map((name) => [name]);
+    const names = SIDE_LABELS.slice(0, this.teams).map((name) => [name]);
     const root = { version: "1.4.1", mode: this.layers.shocks ? "experiment" : "1v1", map, end: 0, player_usernames: names };
     return new TextEncoder().encode(JSON.stringify(root));
   }

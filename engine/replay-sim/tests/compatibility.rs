@@ -230,7 +230,12 @@ fn every_official_map_plays_in_every_match_format() {
     for (name, entry) in catalog().as_object().unwrap() {
         let layout = entry.as_object().unwrap().iter().find(|(mode, _)| *mode != "avalanche").unwrap().1;
         let colors = layout["infantry"].as_array().unwrap().len();
-        let formats: Vec<&str> = if colors == 2 { vec!["1v1", "2v2", "experiment"] } else { vec![if colors == 3 { "v3" } else { "v4" }, "ffa", "experiment"] };
+        let formats: Vec<&str> = match colors {
+            2 => vec!["1v1", "2v2", "experiment"],
+            3 => vec!["v3", "ffa", "experiment"],
+            4 => vec!["v4", "ffa", "experiment"],
+            _ => vec!["classic", "ffa", "experiment"],
+        };
         let mut units = None;
         for format in formats {
             let mut root = fixture();
@@ -250,6 +255,25 @@ fn every_official_map_plays_in_every_match_format() {
         }
     }
     assert!(opened >= 60, "Only {opened} map and format combinations opened");
+}
+
+#[test]
+fn ten_player_free_for_alls_play_on_the_large_field_by_the_current_rules() {
+    let mut root = fixture();
+    root["map"] = json!(800);
+    root["mode"] = json!("classic");
+    root["version"] = json!("1.5.1");
+    root["end"] = json!(30);
+    let replay = try_read(&root).expect("Map 800 did not open");
+    assert_eq!(replay.side_count(), 10);
+    assert_eq!(replay.colors(), ["blue", "red", "purple", "orange", "green", "cyan", "pink", "yellow", "brown", "grey"]);
+    assert_eq!((replay.map.width, replay.map.height), (3840, 2160));
+    assert!(!replay.approximate_rules(), "1.5.1 plays by the same rules as 1.4.1");
+    let mut sim = Simulator::new(replay);
+    sim.run(&RunOptions { max_frame: Some(30), sample_every: 1, no_combat: false, render_state: false }, |_, _| Ok::<(), std::io::Error>(())).unwrap();
+    let centres = sim.territory.centre_points();
+    assert_eq!(centres.len(), 10);
+    assert!(centres.iter().all(Option::is_some), "Every side starts with a label point");
 }
 
 #[test]

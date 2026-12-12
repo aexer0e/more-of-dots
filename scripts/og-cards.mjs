@@ -9,11 +9,12 @@ import satori from 'satori';
 import { Resvg } from '@resvg/resvg-js';
 import { roundName, sides } from '../src/site/bracket.js';
 import { troopCurves } from '../src/replays/troop-lines.ts';
+import { sidePalette } from '../src/shared/sides.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WIDTH = 1200, HEIGHT = 630;
 const BLUE = '#8cc0ee', RED = '#ff8a8a', MUTED = '#c4cdc8', TEXT = '#eef4f0';
-const SIDE_COLORS = [BLUE, RED, '#c084fc', '#ffa25c'];
+const SIDE_COLORS = sidePalette([BLUE, RED, '#c084fc', '#ffa25c']);
 
 const HOME = { title: 'War of Dots Replays', description: 'Watch War of Dots replays in the browser.' };
 
@@ -59,7 +60,22 @@ const frame = (background, lines, ...children) => h('div', { width: WIDTH, heigh
   lines,
   h('div', { position: 'absolute', left: 0, top: 0, width: WIDTH, height: HEIGHT, padding: '44px 52px', flexDirection: 'column', justifyContent: 'space-between' }, ...children));
 
+// Free-for-all players in two columns, in side order, each in their side's colour.
+function nameGrid(names) {
+  const rows = Math.ceil(names.length / 2);
+  const longest = Math.max(...names.map((name) => name.length));
+  const size = Math.max(22, Math.min(64, Math.floor(330 / rows / 1.18), Math.floor(520 / (longest * 0.56))));
+  return h('div', { flexWrap: 'wrap', columnGap: 40, width: WIDTH - 104, fontSize: size, fontWeight: 700, textShadow: shadow, lineHeight: 1.18 },
+    names.map((name, i) => h('span', { width: (WIDTH - 104 - 40) / 2, color: SIDE_COLORS[i], overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }, name)));
+}
+
 function gameCard({ map, names, length, place, troops }) {
+  if (names.length > 2) {
+    return frame(map, troopLines(troops, WIDTH, HEIGHT, 4),
+      logo(),
+      h('div', { flexDirection: 'column', gap: 28 }, nameGrid(names),
+        h('div', { gap: 14, flexWrap: 'wrap' }, [place.map, length, place.where].map((t, i) => chip(t, i === 0)))));
+  }
   const line = `${names[0]} vs ${names[1]}`;
   const size = fit(line, 78);
   return frame(map, troopLines(troops, WIDTH, HEIGHT, 4),

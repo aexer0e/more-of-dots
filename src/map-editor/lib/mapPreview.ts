@@ -3,6 +3,7 @@
 // a 960 x 540 terrain covers 1600 x 900 (engine/replay-sim/src/replay.rs).
 import { shockIndexes } from './preview';
 import type { MapData } from './types';
+import { SIDE_NAMES } from '../../shared/sides.js';
 
 export interface MapPreview {
   data: MapData;
@@ -12,7 +13,7 @@ export interface MapPreview {
   mode?: string;
 }
 
-const COLORS = ['blue', 'red', 'purple', 'orange'];
+const COLORS = SIDE_NAMES;
 const sprites = new Map<string, Promise<HTMLImageElement | null>>();
 
 function sprite(base: string, name: string) {

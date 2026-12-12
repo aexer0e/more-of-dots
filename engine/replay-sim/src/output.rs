@@ -15,7 +15,9 @@ use std::io::{self, Write};
 pub const FRAME_MAGIC: &[u8; 8] = b"WODFRM1\n";
 pub const STATIC_RECORD: u8 = 1;
 pub const CHUNK_RECORD: u8 = 2;
-const BINARY_FRAMES: u8 = 1;
+/// Binary frames with compact outlines and directions (docs/replay-frames.md). The
+/// first binary format (1) is still written by mass-sim and read by the player.
+const BINARY_FRAMES: u8 = 4;
 pub const CHUNK_FRAMES: usize = 60;
 // Fading deaths are drawn for 75 frames.
 const DEATH_WINDOW: i32 = 100;
@@ -233,6 +235,8 @@ impl Writer {
             vec(out, *city);
             let _ = write!(out, ",\"color\":{color},\"flag_offset\":[9,-13]}}");
         });
+        out.push_str(",\"centres\":");
+        centres_json(sim, out);
         out.push_str(",\"alive_dots\":");
         integers(out, sim.replay.units.iter().filter(|u| u.alive()).map(|u| u.id));
         out.push('}');
@@ -261,6 +265,14 @@ impl Writer {
         }
         out.push('}');
     }
+}
+
+/// Each side's label position, or null for a side without territory.
+fn centres_json(sim: &Simulator, out: &mut String) {
+    list(out, sim.territory.centre_points(), |out, c| match c {
+        Some(c) => vec(out, c),
+        None => out.push_str("null"),
+    });
 }
 
 fn type_names(out: &mut String, kinds: &[UnitType]) {
@@ -383,6 +395,10 @@ struct ChunkBuilder {
     // What the previous frame of this chunk carried.
     paths: HashMap<usize, Vec<Vec2>>,
     contours: Option<Option<u64>>,
+    // The side versions of the outlines written earlier in this chunk.
+    side_contours: Vec<u64>,
+    // Each unit's last record in this chunk, without its id and route.
+    bodies: HashMap<usize, Vec<u8>>,
     core: String,
     deaths: usize,
     // Bytes of the frames that were written completely.
@@ -421,6 +437,7 @@ impl ChunkBuilder {
 }
 
 trait Put {
+    fn i16(&mut self, v: i16);
     fn u8(&mut self, v: u8);
     fn u16(&mut self, v: u16);
     fn u32(&mut self, v: u32);
@@ -429,6 +446,9 @@ trait Put {
 }
 
 impl Put for Vec<u8> {
+    fn i16(&mut self, v: i16) {
+        self.extend_from_slice(&v.to_le_bytes());
+    }
     fn u8(&mut self, v: u8) {
         self.push(v);
     }
@@ -450,33 +470,43 @@ fn write_frame(sim: &mut Simulator, chunk: &mut ChunkBuilder, frame: i32) {
     let key = chunk.header.is_empty();
     if key {
         chunk.paths.clear();
+        chunk.side_contours.clear();
+        chunk.bodies.clear();
     }
     let w = &mut chunk.frames;
     w.u32(frame as u32);
     let live = sim.replay.units.iter().filter(|u| u.alive()).count();
     w.u16(live as u16);
+    let mut body = Vec::with_capacity(48);
     for u in sim.replay.units.iter().filter(|u| u.alive()) {
         w.u16(u.id as u16);
-        w.u8(u.owner as u8);
-        w.u8(u.kind.index() as u8);
-        w.u8((u.ship as u8) | ((u.in_city as u8) << 1) | ((u.healing as u8) << 2));
-        w.u8(terrain_code(u.terrain));
-        w.u16(u.water_timer.clamp(0, u16::MAX as i32) as u16);
-        w.u16(u.ship_timer.clamp(0, u16::MAX as i32) as u16);
-        w.f32(u.position.x);
-        w.f32(u.position.y);
+        body.clear();
+        body.u8(u.owner as u8);
+        body.u8(u.kind.index() as u8);
+        body.u8((u.ship as u8) | ((u.in_city as u8) << 1) | ((u.healing as u8) << 2));
+        body.u8(terrain_code(u.terrain));
+        body.u16(u.water_timer.clamp(0, u16::MAX as i32) as u16);
+        body.u16(u.ship_timer.clamp(0, u16::MAX as i32) as u16);
+        body.f32(u.position.x);
+        body.f32(u.position.y);
         // Health picks the unit's sprite at exact thresholds, so it keeps full precision.
-        w.f64(u.health);
-        w.f32(u.max_health);
-        w.f32(u.morale);
-        w.f32(u.facing.x);
-        w.f32(u.facing.y);
-        w.f32(u.first_visual_direction.x);
-        w.f32(u.first_visual_direction.y);
-        w.f32(u.visual_direction.x);
-        w.f32(u.visual_direction.y);
-        w.f32(u.first_vibration);
-        w.f32(u.second_vibration);
+        body.f64(u.health);
+        body.f32(u.max_health);
+        body.f32(u.morale);
+        // Directions are unit vectors and vibrations are -1, 0 or 1 over 1.5: they
+        // only turn and shake the drawings, so they are stored small.
+        for v in [u.facing.x, u.facing.y, u.first_visual_direction.x, u.first_visual_direction.y, u.visual_direction.x, u.visual_direction.y] {
+            body.i16((v.clamp(-1.0, 1.0) * 32767.0).round() as i16);
+        }
+        body.push((u.first_vibration * 1.5).round() as i8 as u8);
+        body.push((u.second_vibration * 1.5).round() as i8 as u8);
+        // A unit that did not change since its last record in this chunk is one byte.
+        let same = chunk.bodies.get(&u.id).is_some_and(|previous| *previous == body);
+        w.u8(same as u8);
+        if !same {
+            w.extend_from_slice(&body);
+            chunk.bodies.insert(u.id, body.clone());
+        }
         let path = u.remaining_path();
         if chunk.paths.get(&u.id).is_some_and(|previous| previous.as_slice() == path) {
             w.u16(u16::MAX);
@@ -515,16 +545,26 @@ fn write_frame(sim: &mut Simulator, chunk: &mut ChunkBuilder, frame: i32) {
     if contours_changed {
         chunk.contours = Some(contours);
         if contours.is_some() {
+            let versions = sim.territory.side_versions.clone();
             let polygons = sim.territory.contours();
             w.u8(polygons.len() as u8);
-            for side in polygons {
-                w.u16(side.len() as u16);
-                for polygon in side {
+            chunk.side_contours.resize(polygons.len(), u64::MAX);
+            for (side, polygons) in polygons.iter().enumerate() {
+                // A side whose cells did not change keeps the outline written before.
+                let fresh = chunk.side_contours[side] != versions[side];
+                w.u8(fresh as u8);
+                if !fresh {
+                    continue;
+                }
+                chunk.side_contours[side] = versions[side];
+                w.u16(polygons.len() as u16);
+                for polygon in polygons {
+                    // Points are multiples of 2.5 px, so they are exact as counts of 2.5.
                     // Neighbouring sides share these vertices exactly; front lines match them.
                     w.u32(polygon.len() as u32);
                     for p in polygon {
-                        w.f64(p.x);
-                        w.f64(p.y);
+                        w.i16(half_steps(p.x));
+                        w.i16(half_steps(p.y));
                     }
                 }
             }
@@ -537,6 +577,13 @@ fn write_frame(sim: &mut Simulator, chunk: &mut ChunkBuilder, frame: i32) {
         w.extend_from_slice(core.as_bytes());
         chunk.core = core;
     }
+}
+
+/// An outline coordinate as a count of 2.5 px.
+fn half_steps(value: f64) -> i16 {
+    let steps = value / 2.5;
+    debug_assert!(steps == steps.round(), "outline point {value} is not a multiple of 2.5");
+    steps.round() as i16
 }
 
 fn terrain_code(name: &str) -> u8 {
@@ -566,6 +613,8 @@ fn core_json(sim: &Simulator, out: &mut String) {
     capitals_json(sim, out);
     out.push_str(",\"city_colors\":");
     integers(out, &sim.territory.city_colors);
+    out.push_str(",\"centres\":");
+    centres_json(sim, out);
     out.push('}');
 }
 

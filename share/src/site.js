@@ -45,10 +45,12 @@ async function sharedPreview(env, id) {
     ({ players, frames, version } = await describe(env, id, data));
   }
   const names = JSON.parse(players);
-  const facts = [frames ? clock(frames) : null, version ? `v${version}` : null].filter(Boolean).join(" · ");
+  // A free-for-all of five or more is named by its size; its players are listed below.
+  const crowd = names.length >= 5;
+  const facts = [crowd ? names.join(", ") : null, frames ? clock(frames) : null, version ? `v${version}` : null].filter(Boolean).join(" · ");
   return {
-    title: names.length ? names.join(" vs ") : "A shared replay",
-    description: row.card || !facts ? `Shared on ${NAME}` : facts,
+    title: crowd ? `${names.length}-player FFA` : names.length ? names.join(" vs ") : "A shared replay",
+    description: (row.card && !crowd) || !facts ? `Shared on ${NAME}` : facts,
     image: row.card ? `og/r/${id}.jpg` : null,
   };
 }

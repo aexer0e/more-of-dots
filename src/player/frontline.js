@@ -1,4 +1,14 @@
-const key = (p) => `${p[0]},${p[1]}`;
+// A vertex's identity. Outline vertices lie on a half-pixel grid, so they get an exact
+// number (cheap to hash); any other point, such as an extended end, keeps "x,y" text.
+// Two points share a key exactly when both coordinates are equal.
+const HALF = 2 ** 22;
+const key = (p) => {
+  const x = 2 * p[0],
+    y = 2 * p[1];
+  return Number.isInteger(x) && Number.isInteger(y) && Math.abs(x) < HALF && Math.abs(y) < HALF
+    ? (x + HALF) * (2 * HALF) + (y + HALF)
+    : `${p[0]},${p[1]}`;
+};
 
 function smooth(points, loop) {
   const count = points.length,
@@ -109,18 +119,37 @@ export function frontLines(contours, dots, mapSize = [1600, 900]) {
   const sets = contours.map((polygons) =>
     polygons.map((polygon) => new Set(polygon.map(key))),
   );
-  // The polygons of each side that hold each vertex, so a polygon is matched only
-  // against those it shares a vertex with, in their order.
-  const holders = sets.map((side) => {
-    const index = new Map();
+  // The polygons of each side that hold each vertex.
+  const holders = new Map();
+  sets.forEach((side, color) =>
     side.forEach((set, i) => {
       for (const k of set) {
-        if (!index.has(k)) index.set(k, []);
-        index.get(k).push(i);
+        let list = holders.get(k);
+        if (!list) holders.set(k, (list = []));
+        list.push(color, i);
       }
-    });
-    return index;
-  });
+    }),
+  );
+  // For each polygon, the polygons of each later side it shares a vertex with, so a
+  // polygon is matched only against those, in their order. One pass over its vertices.
+  const sharing = sets.map((side, color) =>
+    side.map((set) => {
+      const found = new Map();
+      for (const k of set) {
+        const list = holders.get(k);
+        for (let j = 0; j < list.length; j += 2)
+          if (list[j] > color) {
+            let indices = found.get(list[j]);
+            if (!indices) found.set(list[j], (indices = new Set()));
+            indices.add(list[j + 1]);
+          }
+      }
+      return found;
+    }),
+  );
+  // Each polygon's vertex keys. Extending a run moves the points at its ends, and the
+  // polygons matched after see them moved, so those keys are worked out again.
+  const keys = contours.map((polygons) => polygons.map((polygon) => polygon.map(key)));
   const adjust = (points, loop, colors) => {
     if (points.length <= 2) return points.map((p) => [...p]);
     extend(points);
@@ -131,14 +160,16 @@ export function frontLines(contours, dots, mapSize = [1600, 900]) {
   for (let side = 0; side < contours.length; side++)
     for (let other = side + 1; other < contours.length; other++)
       contours[side].forEach((polygon, index) => {
-        const own = sets[side][index],
-          sharing = new Set();
-        for (const k of own) for (const i of holders[other].get(k) || []) sharing.add(i);
-        for (const i of [...sharing].sort((a, b) => a - b)) {
+        const shared = sharing[side][index].get(other);
+        if (!shared) return;
+        const own = keys[side][index],
+          moved = (...at) => at.forEach((i) => (own[i] = key(polygon[i])));
+        for (const i of [...shared].sort((a, b) => a - b)) {
           const set = sets[other][i];
-          const mask = polygon.map((p) => set.has(key(p)));
+          const mask = own.map((k) => set.has(k));
           if (mask.every(Boolean)) {
             lines.push(adjust(polygon, true, [side, other]));
+            if (polygon.length > 2) moved(0, polygon.length - 1);
             continue;
           }
           const n = mask.length,
@@ -159,9 +190,10 @@ export function frontLines(contours, dots, mapSize = [1600, 900]) {
           }
           // Other runs share the polygon's points, so extending their ends
           // moves those points for the polygons matched after.
-          starts.forEach((start, i) =>
-            lines.push(adjust(polygon.slice(start, ends[i]), false, [side, other])),
-          );
+          starts.forEach((start, i) => {
+            lines.push(adjust(polygon.slice(start, ends[i]), false, [side, other]));
+            if (ends[i] - start > 2) moved(start, ends[i] - 1);
+          });
         }
       });
   return lines;

@@ -26,7 +26,7 @@ The first chunk holds frame 0 alone, so playback can start at once. Later chunks
 
 | Field | Type |
 |---|---|
-| Encoding | `u8`: 1 binary frames, 2 JSON lines |
+| Encoding | `u8`: 4 compact binary frames (replay-sim), 1 binary frames (mass-sim), 2 JSON lines, 3 lite live frames (mass-sim) |
 | Frame count `n` | `u32` |
 | Frame numbers | `n` × `u32` |
 | Units in combat (sound cue) | `n` × `u32` |
@@ -56,13 +56,23 @@ Each frame:
 
 A unit is `u16` id, `u8` color, `u8` type, `u8` flags (1 ship, 2 in city, 4 healing), `u8` terrain, `u16` water timer, `u16` ship timer, `f32` x and y, `f64` health, `f32` maximum health, `f32` morale, `f32` pairs for facing, first visual direction and visual direction, `f32` first and second vibration. Then `u16` path length followed by `f32` x, y pairs, or `0xFFFF` when the path is the one written for that unit earlier in the chunk.
 
+### Compact binary frames (4)
+
+The engine writes these since the 1.5.1 update; the player reads both. They differ from binary frames (1) in three ways:
+
+- After its `u16` id, each unit has a `u8`: 1 when its record equals its previous one in the chunk, and nothing else follows before the path; 0 when the record follows.
+- In a unit record, the six direction components are `i16` counts of 1/32767 and the two vibrations are `i8` counts of 1/1.5 (they are -1, 0 or 1 over 1.5).
+- Contours: `u8` sides, then for each side a `u8`: 0 when the side's outline is the one written earlier in the chunk, 1 when it follows. Points are `i16` counts of 2.5 px: every contour point is a multiple of 2.5, so they stay exact.
+
+On the 10-player replay these frames are about a quarter of the size of binary frames (1). Outlines are extracted again only for the sides whose cells changed.
+
 Types are `infantry`, `tank`, `motorised`. Terrains are `plain`, `forest`, `sand`, `river`, `mountain`, `bridge`, `hill`, `snow`, `mud`, `city`.
 
 Health and contour points keep full precision: health picks a unit's sprite at exact thresholds, and front lines match contour vertices shared by neighbouring sides. Everything else only positions drawings and is stored as `f32`.
 
 The complete frame of a chunk lists the deaths of the last 100 frames. Later frames list only new deaths. The player draws a death for 75 frames.
 
-The core JSON holds `economy.fields` (`zrtyz`, `zasdxz`, `industrial_zone`, `city_enc`), `troop_casualties`, `strength`, `capitals` and `city_colors`. City positions come from the static record.
+The core JSON holds `economy.fields` (`zrtyz`, `zasdxz`, `industrial_zone`, `city_enc`), `troop_casualties`, `strength`, `capitals`, `city_colors` and `centres`, each side's label point in world pixels or null. City positions come from the static record.
 
 `decodeChunk` in `src/player/frames.js` rebuilds the same state records as the JSONL output, limited to the fields the player draws.
 

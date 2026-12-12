@@ -1,14 +1,16 @@
 // The map editor's screen (layout A): a title bar, the tool rail, the current
 // tool's options above the map, a dock for teams and what to show, and a status
 // bar. The map and its tools are in engine.js; Run plays a test match (runner.js).
+import { MAX_SIDES, SIDE_LABELS, SIDE_NAMES, sidePalette } from "../../shared/sides.js";
 import { mount, TERRAIN, PAINT_TOOLS } from "./engine.js";
 import { TestMatch } from "./runner.js";
 import "./editor.css";
 
 const DOT = String.fromCharCode(183);
-const TEAM_NAME = ["Blue", "Red", "Purple", "Orange"];
-const TEAM_COLOR = ["blue", "red", "purple", "orange"];
-const TEAM_HEX = ["#4b8dff", "#eb5a58", "#b881ff", "#ff9c47"];
+const TEAM_NAME = SIDE_LABELS;
+const TEAM_COLOR = SIDE_NAMES;
+const TEAM_HEX = sidePalette(["#4b8dff", "#eb5a58", "#b881ff", "#ff9c47"]);
+const TEAM_COUNTS = Array.from({ length: MAX_SIDES - 1 }, (_, i) => i + 2);
 const TOOLS = {
   move: { name: "Move", key: "V", hint: "Click or drag a box to select units and cities, then drag to move them." },
   hand: { name: "Hand", key: "H", hint: "Drag to move the view. Hold Space for this with any tool." },
@@ -201,7 +203,7 @@ export function mountEditor(root, { map, name, status, base, saveLabel = "Save",
       const fundsTag = c ? `<span class="funds" data-sign="${funds < 0 ? "negative" : funds ? "positive" : "zero"}" title="Funds each payment: 5 per city, less 1 per unit, counting units on cities">${funds < 0 ? "-" : "+"}$${Math.abs(funds)}</span>` : "";
       return `<button class="team-row${t === ui.team ? " on" : ""}" type="button" data-team="${t}" style="--c:${TEAM_HEX[t]}"><span class="dot" style="background:${TEAM_HEX[t]}"></span><span><span class="name">${TEAM_NAME[t]}${fundsTag}</span>${c ? `<small class="counts" title="${c.infantry} infantry (${c.shocks} shock), ${c.tanks} tanks, ${c.cities} cities"><img alt="Infantry" src="${sprite(t, "infantry")}">${c.infantry}<img alt="Tanks" src="${sprite(t, "tank")}">${c.tanks}<span class="city-dot" aria-label="Cities"></span>${c.cities}</small>` : ""}${c && engine.layers.duo && teams === 2 ? `<small class="counts duo" title="In 2v2 the two players of ${TEAM_NAME[t]} take its units in pairs: player 1 the first two, player 2 the next two, and so on">P1 ${c.players[0]} ${DOT} P2 ${c.players[1]}</small>` : ""}</span></button>`;
     }).join("")));
-    slot("teamcount").forEach((box) => (box.innerHTML = [2, 3, 4].map((n) => `<button type="button" class="${n === teams ? "on" : ""}" data-teams="${n}">${n}</button>`).join("")));
+    slot("teamcount").forEach((box) => (box.innerHTML = TEAM_COUNTS.map((n) => `<button type="button" class="${n === teams ? "on" : ""}" data-teams="${n}">${n}</button>`).join("")));
     renderStatus();
   }
 

@@ -22,7 +22,8 @@ import { downloadLink, fetchShared, listShared, suggestShared, thumbLink, unshar
 import { addTroops, copy, copyShareLink, downloadKept, identityPicture, mapIdentity, mapKeys, mapLabel, mapName, mapPicture, publishedMaps, replayTroops, shareLink } from "./sharing.js";
 import { box, connect, layout, nextMatches, roundName, sides } from "./bracket.js";
 import { troopLinesMarkup } from "../replays/troop-lines";
-import { MATCH_TYPES } from "../replays/filters";
+import { FFA_TYPES, MATCH_TYPES, allows, modeSummary, narrows } from "../replays/filters";
+import { SIDE_NAMES } from "../shared/sides.js";
 import { cached, leaderboardRankIndex, retrieve, setLeaderboardSource } from "../leaderboard/client";
 import { leave as leaveForPlay } from "../play/handoff.js";
 
@@ -142,7 +143,7 @@ const day = (date) => new Date(`${date}T00:00:00`).toLocaleDateString("en-US", {
 /// When a tournament ran: "September 5 – October 19", or its start while it runs.
 const dates = (t) => (t.started ? (t.ended ? `${day(t.started)} – ${day(t.ended)}` : day(t.started)) : "");
 // Side colours of the game, lightened to read on the dark plate.
-const sideClasses = ["blue", "red", "purple", "orange"];
+const sideClasses = SIDE_NAMES;
 // Bracket names, followed by the in-game username when it is known and different.
 const plain = (text) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
 const withUsername = (name, username) => (username && plain(username) !== plain(name) ? `${name} (${username})` : name);
@@ -184,8 +185,9 @@ function matchup(players, filter, chosen = null) {
     ? `<button type="button" class="player-name ${sideClasses[side] ?? ""}" data-filter-player="${escape(text)}" aria-pressed="${samePlayer(text, chosen)}" title="${samePlayer(text, chosen) ? "Show every player" : `Show replays with ${escape(baseName(text))}`}">${escape(text)}</button>`
     : `<span class="player-name ${sideClasses[side] ?? ""}">${escape(text)}</span>`;
   const between = players.length > 2 ? "·" : "vs";
-  return `<span class="matchup${players.length > 2 ? " many" : ""}">${players.map((text, side) =>
-    `${side ? `<span class="vs">${between}</span>` : ""}<span class="rep-player">${name(text, side)}${rankOf(text)}</span>`).join("")}</span>`;
+  const grid = players.length >= 5;
+  return `<span class="matchup${grid ? " grid" : players.length > 2 ? " many" : ""}">${players.map((text, side) =>
+    `${side && !grid ? `<span class="vs">${between}</span>` : ""}<span class="rep-player">${name(text, side)}${rankOf(text)}</span>`).join("")}</span>`;
 }
 // When a card's replay was added or shared, written as More of Dots writes it: "3h ago · 5:43 PM".
 const timeFormat = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
@@ -349,13 +351,20 @@ function choose() {
 // format, kind of map and length. "Your replays" are filtered here; "All replays",
 // every replay shared from the site or the app, by the share worker.
 const SORTS = [["newest", "Newest"], ["oldest", "Oldest"], ["shortest", "Shortest"], ["longest", "Longest"]];
-const MODES = MATCH_TYPES.map((type) => [type, type]);
+// Free-for-alls are one option, FFA, with its player counts chosen below it.
+const MODES = [["1v1", "1v1"], ["2v2", "2v2"], ["FFA", "FFA"], ...FFA_TYPES.map((type) => [type, type.replace("P", "")]), ["Experiment", "Experiment"], ["Avalanche", "Avalanche"]];
+const ffaChecked = (selected) => {
+  const chosen = FFA_TYPES.filter((type) => selected.has(type)).length;
+  return chosen === FFA_TYPES.length ? "true" : chosen ? "mixed" : "false";
+};
+const modeChecked = (selected, value) => (value === "FFA" ? ffaChecked(selected) : String(selected.has(value)));
 const MAP_KINDS = [["vanilla", "Vanilla"], ["custom", "Custom"]];
 // `min` and `max` are lengths in seconds; `max` is null when the longest replay is
 // allowed. `bound` is the length filter's end, from the longest replay listed.
 // `player` and `map` are the player and the map chosen from the search's suggestions or
 // a card, as in More of Dots: a name, and { id, name } of a map (sharing.js, mapIdentity).
-const listState = () => ({ page: 0, query: "", sort: "newest", modes: new Set(MATCH_TYPES), maps: new Set(["vanilla", "custom"]), min: 0, max: null, bound: 60, player: null, map: null });
+// Modes and maps: nothing chosen shows every replay, as does choosing everything.
+const listState = () => ({ page: 0, query: "", sort: "newest", modes: new Set(), maps: new Set(), min: 0, max: null, bound: 60, player: null, map: null });
 // The official maps the site publishes, once they are read.
 let knownMaps = new Set();
 const home = listState(),
@@ -366,12 +375,12 @@ const perPage = 8,
 const padded = (seconds) => `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 const boundOf = (frames) => Math.max(60, Math.ceil((frames || 0) / 1800) * 60);
 const kindOf = (record) => (record.custom ? "custom" : "vanilla");
-const isFiltered = (state) => state.modes.size < MATCH_TYPES.length || state.maps.size < MAP_KINDS.length || state.min > 0 || state.max !== null;
+const isFiltered = (state) => narrows(state.modes, MATCH_TYPES.length) || narrows(state.maps, MAP_KINDS.length) || state.min > 0 || state.max !== null;
 
 function summary(selected, options) {
+  if (options === MODES) return modeSummary(selected);
   const chosen = options.filter(([value]) => selected.has(value)).map(([, text]) => text);
-  if (chosen.length === options.length) return "All";
-  if (!chosen.length) return "None";
+  if (!chosen.length || chosen.length === options.length) return "All";
   return chosen.length <= 2 ? chosen.join(", ") : `${chosen.length} of ${options.length}`;
 }
 /// A menu like dropdown() whose options are each turned on or off.
@@ -379,8 +388,12 @@ function checklist(id, label, options, selected, change) {
   dropdowns.set(id, change);
   return `<div class="dropdown" data-dropdown="${id}" data-multi>
     <button type="button" class="dropdown-button" aria-haspopup="menu" aria-expanded="false" aria-labelledby="${id}-label ${id}-value"><span class="dropdown-label" id="${id}-label">${escape(label)}:</span><span id="${id}-value" data-current>${escape(summary(selected, options))}</span>${icons.chevron}</button>
-    <div class="dropdown-menu" role="menu" hidden>${options.map(([key, text]) =>
-      `<button type="button" role="menuitemcheckbox" data-value="${key}" aria-checked="${selected.has(key)}"><span>${escape(text)}</span><span class="count" data-count="${key}"></span></button>`).join("")}</div></div>`;
+    <div class="dropdown-menu" role="menu" hidden>${options.map(([key, text]) => {
+      const item = (type) => `<button type="button" role="menuitemcheckbox" class="${type}" data-value="${key}" aria-checked="${modeChecked(selected, key)}"${type ? ` aria-label="${escape(key.replace("P", " players"))}"` : ""}><span>${escape(text)}</span>${type ? "" : `<span class="count" data-count="${key}"></span>`}</button>`;
+      if (options !== MODES || !FFA_TYPES.includes(key)) return item("");
+      // The player counts of a free-for-all share one row under FFA.
+      return `${key === FFA_TYPES[0] ? '<div class="ffa-counts" role="group" aria-label="Players in a free-for-all">' : ""}${item("ffa-count")}${key === FFA_TYPES.at(-1) ? "</div>" : ""}`;
+    }).join("")}</div></div>`;
 }
 
 // The length filter's two handles move along a curve, so short lengths can be picked closely.
@@ -608,8 +621,8 @@ function refsParam(query, maps) {
 /// The filters of "All replays" other than its text, as the share worker reads them.
 function sharedFilters(s, maps) {
   const params = {};
-  if (s.modes.size < MATCH_TYPES.length) params.modes = [...s.modes].join(",");
-  if (s.maps.size < MAP_KINDS.length) params.maps = [...s.maps].join(",");
+  if (narrows(s.modes, MATCH_TYPES.length)) params.modes = [...s.modes].join(",");
+  if (narrows(s.maps, MAP_KINDS.length)) params.maps = [...s.maps].join(",");
   if (s.min > 0) params.min = s.min;
   if (s.max !== null) params.max = s.max;
   if (s.player) params.player = s.player;
@@ -646,7 +659,7 @@ const lists = {
 const secondsOf = (r) => Math.floor(r.frames / 30);
 /// Whether one of the visitor's replays passes the filters, leaving out one when asked.
 const keepMine = (r, omit) =>
-  (omit === "modes" || home.modes.has(r.mode)) && (omit === "maps" || home.maps.has(kindOf(r)))
+  (omit === "modes" || allows(home.modes, r.mode)) && (omit === "maps" || allows(home.maps, kindOf(r)))
   && secondsOf(r) >= home.min && (home.max === null || secondsOf(r) <= home.max)
   && (omit === "player" || !home.player || r.players.some((name) => samePlayer(name, home.player)))
   && (omit === "map" || !home.map || mapIdentity(r.mapKey, knownMaps) === home.map.id);
@@ -658,8 +671,10 @@ function filtersChanged(key) {
 }
 function toggleFilter(key, group, value, on) {
   const chosen = lists[key].state[group];
-  if (on) chosen.add(value);
-  else chosen.delete(value);
+  for (const item of group === "modes" && value === "FFA" ? FFA_TYPES : [value]) {
+    if (on) chosen.add(item);
+    else chosen.delete(item);
+  }
   filtersChanged(key);
 }
 /// Shows a list's filters as its state has them.
@@ -668,7 +683,7 @@ function showFilters(key) {
   for (const [group, options] of [["modes", MODES], ["maps", MAP_KINDS]]) {
     const menu = $(`[data-dropdown="${key}-${group}"]`);
     if (!menu) return;
-    for (const item of menu.querySelectorAll("[data-value]")) item.setAttribute("aria-checked", String(state[group].has(item.dataset.value)));
+    for (const item of menu.querySelectorAll("[data-value]")) item.setAttribute("aria-checked", modeChecked(state[group], item.dataset.value));
     $(`#${key}-${group}-value`).textContent = summary(state[group], options);
   }
   $(`#${key}-min`).value = toPosition(state.min, state.bound);
@@ -706,13 +721,14 @@ function wireFilters(key) {
   min.oninput = () => moved(min);
   max.oninput = () => moved(max);
   $(`#${key}-clear`).onclick = () => {
-    Object.assign(state, { modes: new Set(MATCH_TYPES), maps: new Set(MAP_KINDS.map(([kind]) => kind)), min: 0, max: null });
+    Object.assign(state, { modes: new Set(), maps: new Set(), min: 0, max: null });
     filtersChanged(key);
   };
   showFilters(key);
 }
 /// How many replays each option would show, given the other filters.
 function showCounts(key, counts) {
+  if (counts.modes) counts.modes = { ...counts.modes, FFA: FFA_TYPES.reduce((sum, type) => sum + (counts.modes[type] ?? 0), 0) };
   for (const [group, values] of Object.entries(counts))
     for (const element of site.querySelectorAll(`[data-dropdown="${key}-${group}"] [data-count]`))
       element.textContent = String(values[element.dataset.count] ?? 0);
@@ -763,7 +779,9 @@ function wireList(key, onClick) {
     }
     const mode = event.target.closest("[data-filter-mode]");
     if (mode) {
-      state.modes = new Set([mode.dataset.filterMode]);
+      // The badge filters by its mode, and again shows every mode.
+      const only = state.modes.size === 1 && state.modes.has(mode.dataset.filterMode);
+      state.modes = only ? new Set() : new Set([mode.dataset.filterMode]);
       return filtersChanged(key);
     }
     const page = event.target.closest("[data-page]");

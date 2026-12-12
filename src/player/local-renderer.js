@@ -24,7 +24,11 @@ export class Renderer extends NativeRenderer {
     ctx.save();
     // Rasterize glyphs directly at the output resolution. HUD text stays fixed
     // in the fitted viewport while the map zooms beneath it.
-    ctx.setTransform(vw / 1920, 0, 0, vh / 1080, ox, oy);
+    if (draw.world) {
+      // Territory labels zoom with the map.
+      const { zoom, x, y } = this.view;
+      ctx.setTransform((vw / 1920) * zoom, 0, 0, (vh / 1080) * zoom, ox + x * vw, oy + y * vh);
+    } else ctx.setTransform(vw / 1920, 0, 0, vh / 1080, ox, oy);
     ctx.font = `${draw.fontSize}px "Arial Narrow", Arial, sans-serif`;
     ctx.textBaseline = "middle";
     ctx.textAlign = draw.fix === "right" ? "right" : draw.fix === "left" ? "left" : "center";
@@ -32,8 +36,21 @@ export class Renderer extends NativeRenderer {
     ctx.strokeStyle = "#000";
     ctx.lineWidth = draw.outline * 2;
     ctx.fillStyle = `rgb(${draw.color.slice(0, 3).join(",")})`;
-    ctx.strokeText(draw.text, draw.position[0] * 1920, (1 - draw.position[1]) * 1080);
-    ctx.fillText(draw.text, draw.position[0] * 1920, (1 - draw.position[1]) * 1080);
+    let tx = draw.position[0] * 1920;
+    const ty = (1 - draw.position[1]) * 1080,
+      icon = draw.icon && this.sources.get(draw.icon);
+    if (icon) {
+      const [iw, ih] = draw.iconSize,
+        gap = iw * 0.2,
+        width = ctx.measureText(draw.text).width + draw.outline * 2,
+        left = tx - (iw + gap + width) / 2;
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(icon, left, ty - ih / 2, iw, ih);
+      ctx.textAlign = "left";
+      tx = left + iw + gap + draw.outline;
+    }
+    ctx.strokeText(draw.text, tx, ty);
+    ctx.fillText(draw.text, tx, ty);
     ctx.restore();
   }
   drawHud(draw, ox, oy, vw, vh) {

@@ -1,5 +1,7 @@
 // Reading .rep files: gzip or plain JSON. Replays are checked and described
 // without JSON.parse, which would cost too much time on a large one.
+import { MAX_SIDES } from "../../src/shared/sides.js";
+
 export const MAX_SIZE = 1 << 20;
 const MAX_TEXT = 32 << 20;
 
@@ -94,16 +96,20 @@ function topLevel(text) {
 }
 
 // The game's mode names, as the match formats the site and More of Dots filter by.
-const MODES = { "1v1": "1v1", "2v2": "2v2", v3: "3P", v4: "4P", experiment: "Experiment", avalanche: "Avalanche" };
+// src/replays/filters.ts has the same rules; free-for-alls are "3P" to "10P".
+const MODES = { "1v1": "1v1", "2v2": "2v2", experiment: "Experiment", avalanche: "Avalanche" };
 
 /// The match format: the replay's own mode, or, for free-for-all lobbies and older
 /// replays, its number of sides and players per side. Games on maps with more than two
 /// colours can be saved as "1v1" or "2v2", so those modes count only with two sides.
+/// A free-for-all is named by its number of sides ("v3" and "v4" are older saved modes).
 export function matchType(mode, sides, teamSize) {
   const twoSided = mode === "1v1" || mode === "2v2";
-  if (MODES[mode] && !(twoSided && sides > 2)) return MODES[mode];
-  if (sides <= 2) return teamSize > 1 ? "2v2" : "1v1";
-  return sides >= 4 ? "4P" : "3P";
+  if (Object.hasOwn(MODES, mode ?? "") && !(twoSided && sides > 2)) return MODES[mode];
+  const saved = /^v(\d+)$/.exec(mode ?? "");
+  const count = sides > 2 ? sides : saved ? Number(saved[1]) : sides;
+  if (count <= 2) return teamSize > 1 ? "2v2" : "1v1";
+  return `${Math.min(count, MAX_SIDES)}P`;
 }
 
 /// What a replay records about itself: its players (one name per side, teammates

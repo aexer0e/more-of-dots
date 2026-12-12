@@ -37,6 +37,8 @@ mod troops;
 use installed_maps::{InstalledMaps, SurfaceDigest};
 
 const FPS: f64 = 30.0;
+/// Free-for-alls have up to ten sides.
+pub(crate) const MAX_TEAMS: usize = 10;
 const DEFAULT_REPLAY_PAGE_SIZE: usize = 100;
 const MAX_REPLAY_PAGE_SIZE: usize = 100;
 const REPLAY_PLAYER_LABEL: &str = "replayPlayer";
@@ -45,8 +47,9 @@ const REPLAY_PLAYER_HEIGHT: f64 = 540.0;
 const REPLAY_BACKUP_DIR_NAME: &str = "replay-backups";
 const REPLAY_INDEX_FILE_NAME: &str = "replay-index.json";
 // Version 6 stores a digest of each embedded map instead of the image itself;
-// version 7 records whether the replay carries the map deployment it needs.
-const REPLAY_INDEX_VERSION: u32 = 7;
+// version 7 records whether the replay carries the map deployment it needs;
+// version 8 keeps every player of free-for-alls with up to ten sides.
+const REPLAY_INDEX_VERSION: u32 = 8;
 const REPLAY_THUMBNAIL_CACHE: &str = "replay-thumbnails";
 // A listing prepared at startup is served to the window's first request.
 const WARM_LISTING_LIFETIME: Duration = Duration::from_secs(20);
@@ -772,7 +775,7 @@ fn png_dimensions_from_base64(base64_png: &str) -> Option<(u32, u32)> {
 /// The game has no map mode: a map has as many teams as it has unit lists.
 fn map_team_count(data: &Value) -> usize {
     let lists = |key: &str| data.get(key).and_then(Value::as_array).map(Vec::len).unwrap_or(0);
-    lists("infantry").max(lists("tanks")).clamp(2, 4)
+    lists("infantry").max(lists("tanks")).clamp(2, MAX_TEAMS)
 }
 
 fn map_dimensions(data: &Value) -> (u32, u32) {
@@ -812,7 +815,7 @@ fn default_game_map_value(team_count: usize) -> Result<Value, String> {
 /// An empty map with a plain terrain of the given size. The game plays a 960 x 540
 /// terrain on a 1600 x 900 battlefield and a 1920 x 1080 one on 1920 x 1080.
 fn blank_game_map_value(team_count: usize, width: u32, height: u32) -> Result<Value, String> {
-    let team_count = team_count.clamp(2, 4);
+    let team_count = team_count.clamp(2, MAX_TEAMS);
     Ok(json!({
         "map_surface": solid_map_surface_base64(width, height)?,
         "infantry": vec![Vec::<Value>::new(); team_count],
@@ -1156,7 +1159,7 @@ fn replay_event_label(raw: &Value) -> Option<String> {
 fn replay_players(raw: &Value) -> Vec<(usize, String)> {
     let mut players = Vec::new();
     let sides = raw.get("player_usernames").and_then(Value::as_array).cloned().unwrap_or_default();
-    for (team, side) in sides.iter().take(4).enumerate() {
+    for (team, side) in sides.iter().take(MAX_TEAMS).enumerate() {
         let members = match side {
             Value::Array(members) if !members.is_empty() => members.iter().collect::<Vec<_>>(),
             _ => vec![side],
@@ -1166,7 +1169,7 @@ fn replay_players(raw: &Value) -> Vec<(usize, String)> {
             players.push((team, name));
         }
     }
-    for team in sides.len().min(4)..2 {
+    for team in sides.len().min(MAX_TEAMS)..2 {
         players.push((team, fallback_player_name(players.len())));
     }
     players
@@ -2707,6 +2710,14 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(names, vec!["thesavvyy", "aexer0e"]);
+    }
+
+    #[test]
+    fn free_for_alls_keep_all_ten_players() {
+        let sides: Vec<_> = (0..10).map(|i| json!([{ "username": format!("p{i}") }])).collect();
+        let players = replay_players(&json!({ "mode": "classic", "player_usernames": sides }));
+        assert_eq!(players.len(), 10);
+        assert_eq!(players[9], (9, "p9".to_string()));
     }
 
     #[test]

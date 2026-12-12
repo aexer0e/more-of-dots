@@ -26,6 +26,12 @@ test('maps keep only fields the game reads, and teams come from the unit lists',
   assert.equal(four.infantry.length, 4);
   assert.deepEqual(four.tanks[3], []);
   assert.deepEqual(withTeamCount(four, 2).infantry, data.infantry);
+  // Free-for-all maps have up to ten teams.
+  assert.equal(withTeamCount(data, 10).infantry.length, 10);
+  assert.equal(withTeamCount(data, 12).infantry.length, 10);
+  const ten = normalizeMapData({ ...raw, infantry: Array.from({ length: 10 }, (_, i) => [[100 * i, 100]]), tanks: [] });
+  assert.equal(inferTeamCount(ten), 10);
+  assert.deepEqual(ten.infantry[9], [[900, 100]]);
 });
 
 test('shock units listed apart rejoin the infantry where experiment matches take them from', () => {

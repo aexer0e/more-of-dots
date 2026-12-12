@@ -82,8 +82,8 @@ pub(super) fn map_from_replay(bytes: &[u8], game_root: Option<&Path>, replay_dir
     let mut map = Value::Object(map);
     to_game_format(&mut map);
     let teams = map["infantry"].as_array().map(Vec::len).unwrap_or(0);
-    if !(2..=4).contains(&teams) {
-        return Err(format!("This replay has {teams} teams. Maps have 2 to 4."));
+    if !(2..=crate::MAX_TEAMS).contains(&teams) {
+        return Err(format!("This replay has {teams} teams. Maps have 2 to {}.", crate::MAX_TEAMS));
     }
     Ok(map)
 }
@@ -126,6 +126,19 @@ mod tests {
         let map = map_from_replay(shared.to_string().as_bytes(), None, &[]).unwrap();
         assert_eq!(map["infantry"].as_array().unwrap().len(), 3);
         assert!(map.get("version").is_none() && map.get("mode").is_none());
+    }
+
+    #[test]
+    fn ten_player_replays_import_with_every_team() {
+        let sides = |n: usize| (0..n).map(|i| json!([[100 + 50 * i, 100]])).collect::<Vec<_>>();
+        let empty = |n: usize| vec![json!([]); n];
+        let replay = |n: usize| json!({"mode": "classic", "map": {
+            "map_surface": png(), "infantry": sides(n), "tanks": empty(n),
+            "cities": [[10, 10]], "capitals": [0], "bridges": []
+        }});
+        let map = map_from_replay(replay(10).to_string().as_bytes(), None, &[]).unwrap();
+        assert_eq!(map["infantry"].as_array().unwrap().len(), 10);
+        assert!(map_from_replay(replay(11).to_string().as_bytes(), None, &[]).unwrap_err().contains("11 teams"));
     }
 
     #[test]

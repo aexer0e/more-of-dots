@@ -1,10 +1,12 @@
-// The game's official maps for a new match: the Fahero and Zolamare maps of the
+// The game's official maps for a new match: the Fahero, Zolamare and free-for-all maps of the
 // engine's deployment catalog (engine/maps/deployments.json), each with its classic
 // layout. A match on one starts from a replay that records that layout and nothing
 // else; the engine fetches the map's picture from the site's maps folder.
 
-const SETS = { fahero_maps: "Fahero", zolamare_maps: "Zolamare" };
-const MODE_FOR_SIDES = { 2: "1v1", 3: "v3", 4: "v4" };
+// The game keeps its free-for-all maps for five to ten players (300 to 800) in custom_maps.
+const SETS = { fahero_maps: "Fahero", zolamare_maps: "Zolamare", custom_maps: "FFA" };
+// Three and four colours are the game's "v3" and "v4"; larger free-for-alls are "ffa".
+const modeForSides = (sides) => (sides <= 2 ? "1v1" : sides <= 4 ? `v${sides}` : "ffa");
 
 let catalog = null;
 
@@ -32,7 +34,7 @@ export function mapReplay(map) {
   const { path, infantry, tanks, cities, capitals, bridges } = map.layout;
   const root = {
     version: "1.4.1",
-    mode: MODE_FOR_SIDES[map.sides] ?? "1v1",
+    mode: modeForSides(map.sides),
     map: { path, infantry, tanks, cities, capitals, bridges: bridges ?? [] },
     end: 0,
   };

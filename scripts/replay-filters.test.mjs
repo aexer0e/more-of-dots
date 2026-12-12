@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MATCH_TYPES, matchType, matchesReplay, matchupTitle, normalize, replaySuggestions, toggleMatchType } from '../src/replays/filters.ts';
-import { details } from '../share/src/replay.js';
+import { FFA_TYPES, MATCH_TYPES, matchType, matchesReplay, modeLabels, modeSummary, matchupTitle, normalize, replaySuggestions, toggleMatchType } from '../src/replays/filters.ts';
+import { details, matchType as workerMatchType } from '../share/src/replay.js';
 import { canonical, expiry } from '../share/src/leaderboard.js';
-import { columns } from '../share/src/listing.js';
+import { columns, MATCH_TYPES as WORKER_TYPES, troopsOf } from '../share/src/listing.js';
 
 const filters = (overrides = {}) => ({ query: '', enabledTypes: new Set(MATCH_TYPES), sources: new Set(['vanilla', 'custom']),
   durationRange: { min: 0, max: 1000 }, player: null, mapKey: null, ...overrides });
@@ -30,7 +30,7 @@ test('source, mode and inclusive duration constraints apply together', () => {
   assert.equal(records.filter(r => matchesReplay(r, filters({ enabledTypes: new Set(['3P']) }))).length, 0);
   assert.ok(matchesReplay(records[0], filters({ durationRange: { min: 120, max: 120 } })));
   assert.ok(!matchesReplay(records[0], filters({ durationRange: { min: 121, max: 500 } })));
-  assert.ok(!matchesReplay(records[0], filters({ sources: new Set() })));
+  assert.ok(matchesReplay(records[0], filters({ sources: new Set() })));
 });
 
 test('map suggestions replace current map, keep selected player and retain full keys', () => {
@@ -61,10 +61,18 @@ test('both suggestion groups have their own limit and exact matches rank first',
 });
 
 test('same mode clears to all, different mode replaces selection', () => {
-  const duel = toggleMatchType(new Set(MATCH_TYPES), '1v1');
+  const duel = toggleMatchType(new Set(), '1v1');
   assert.deepEqual([...duel], ['1v1']);
-  assert.deepEqual([...toggleMatchType(duel, '1v1')], MATCH_TYPES);
+  assert.deepEqual([...toggleMatchType(duel, '1v1')], []);
   assert.deepEqual([...toggleMatchType(duel, '3P')], ['3P']);
+});
+
+test('nothing chosen in Mode or Map shows every replay', () => {
+  const duel = { ...records[0], matchType: '1v1', variant: 'custom' };
+  assert.ok(matchesReplay(duel, filters({ enabledTypes: new Set(), sources: new Set() })));
+  assert.ok(!matchesReplay(duel, filters({ enabledTypes: new Set(['2v2']), sources: new Set() })));
+  assert.ok(!matchesReplay(duel, filters({ enabledTypes: new Set(), sources: new Set(['vanilla']) })));
+  assert.equal(modeSummary(new Set()), 'All');
 });
 
 test('experiment is a mode, so its replays still filter by map source', () => {
@@ -103,6 +111,35 @@ test('the match format comes from the mode, or from the sides and team size', ()
   assert.equal(matchType('1v1', 3, 1), '3P');
   assert.equal(matchType('2v2', 4, 1), '4P');
   assert.equal(matchType('2v2', 2, 2), '2v2');
+});
+
+test('free-for-alls are named by their number of players, up to ten', () => {
+  assert.deepEqual(FFA_TYPES, ['3P', '4P', '5P', '6P', '7P', '8P', '9P', '10P']);
+  assert.equal(matchType('classic', 10, 1), '10P');
+  assert.equal(matchType('ffa', 6, 1), '6P');
+  assert.equal(matchType('1v1', 7, 1), '7P');
+  assert.equal(matchType('v4', 2, 1), '4P', 'an older saved mode still names its size');
+  assert.equal(matchType(null, 12, 1), '10P');
+  assert.deepEqual(WORKER_TYPES, MATCH_TYPES, 'the share worker lists the same formats');
+  for (const mode of [null, '1v1', '2v2', 'v3', 'v4', 'ffa', 'classic', 'experiment', 'avalanche'])
+    for (let sides = 1; sides <= 11; sides++)
+      for (const team of [1, 2]) assert.equal(workerMatchType(mode, sides, team), matchType(mode, sides, team), `${mode} ${sides} ${team}`);
+});
+
+test('the Mode filter folds the free-for-all counts into FFA', () => {
+  assert.deepEqual(modeLabels(new Set(MATCH_TYPES)), ['1v1', '2v2', 'FFA', 'Experiment', 'Avalanche']);
+  assert.deepEqual(modeLabels(new Set(['3P', '4P'])), ['FFA 3P-4P']);
+  assert.deepEqual(modeLabels(new Set(['1v1', '10P'])), ['1v1', 'FFA 10P']);
+  assert.deepEqual(modeLabels(new Set(['3P', '10P'])), ['FFA 3, 10P']);
+  assert.equal(modeSummary(new Set(MATCH_TYPES)), 'All');
+  assert.equal(modeSummary(new Set(MATCH_TYPES.filter((type) => type !== '3P'))), '5 modes');
+  assert.equal(modeSummary(new Set(['1v1', ...FFA_TYPES])), '1v1, FFA');
+  assert.equal(modeSummary(new Set(['1v1'])), '1v1');
+});
+
+test('card troop lines are kept for up to ten sides', () => {
+  assert.equal(troopsOf(Array.from({ length: 10 }, () => [1, 2])), JSON.stringify(Array.from({ length: 10 }, () => [1, 2])));
+  assert.equal(troopsOf(Array.from({ length: 11 }, () => [1])), null);
 });
 
 test('the share worker reads the fields of a replay, not those of its map or orders', () => {

@@ -4,6 +4,7 @@
 //   play?room=<code> joins a room (four digits)
 //   play?new=experiment opens an experiment room, whose host chooses an official map
 //                    and the mode (src/play/catalog.js, src/play/setup.js)
+import { MAX_SIDES, SIDE_LABELS } from "../shared/sides.js";
 import "../site/base.js";
 import "./play.css";
 import { Room } from "./net.js";
@@ -19,7 +20,7 @@ import { mapThumbnail } from "./thumbnail.js";
 const base = new URL(import.meta.env.BASE_URL, document.baseURI).href;
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-const sideNames = ["Blue", "Red", "Purple", "Orange"];
+const sideNames = SIDE_LABELS;
 const escape = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 const ui = $("lobby");
@@ -525,7 +526,7 @@ async function main() {
 }
 
 /** The number of colours in a replay's map: its deployment, or the game's
- * numbering (100 to 199 for three colours, 200 and up for four). */
+ * numbering (each hundred from 100 adds a colour: 100 to 199 have three, 800 has ten). */
 async function sideCount(bytes) {
   const text =
     bytes[0] === 0x1f && bytes[1] === 0x8b
@@ -533,9 +534,9 @@ async function sideCount(bytes) {
       : new TextDecoder().decode(bytes);
   const root = JSON.parse(text),
     map = root.map ?? root.custom_map;
-  if (Array.isArray(map?.infantry)) return Math.max(2, Math.min(4, map.infantry.length));
+  if (Array.isArray(map?.infantry)) return Math.max(2, Math.min(MAX_SIDES, map.infantry.length));
   const number = Number(String(map?.index ?? map ?? "").match(/\d+/)?.[0]);
-  return number >= 200 ? 4 : number >= 100 ? 3 : 2;
+  return number >= 100 ? Math.min(MAX_SIDES, Math.floor(number / 100) + 2) : 2;
 }
 
 void main();

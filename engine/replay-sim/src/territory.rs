@@ -49,12 +49,39 @@ pub struct Territory {
     inputs: Vec<i32>,
     previous_inputs: Vec<i32>,
     influence: Vec<Vec<f32>>,
-    contours: Option<(u64, Vec<Polygons>)>,
+    /// Each side's outline and the side version it was extracted for.
+    contours: Vec<Polygons>,
+    contour_versions: Vec<u64>,
+    /// Counts changes to each side's cells: a side's outline and label depend only on them.
+    pub side_versions: Vec<u64>,
     // What the influence sums were made from.
     cells: Vec<Option<Cell>>,
     computed_city_colors: Vec<usize>,
     dirty: Vec<bool>,
+    /// Where each side's name and stats are drawn, in grid cells (see `update_centres`).
+    pub centres: Vec<Option<(usize, usize)>>,
+    centres_dirty: Vec<bool>,
+    updates: u64,
+    centre_scratch: CentreScratch,
 }
+
+/// Buffers reused by update_centres.
+#[derive(Default)]
+struct CentreScratch {
+    piece: Vec<u32>,
+    stack: Vec<usize>,
+    distance: Vec<u32>,
+}
+
+/// Labels are placed every this many updates (a third of a second), for the sides
+/// whose territory changed since. The game places them as its territory changes;
+/// placing them less often keeps large free-for-alls fast, and a label then moves
+/// at most this many frames after the game's does.
+const CENTRE_EVERY: u64 = 10;
+
+/// A side keeps its label cell while that cell is at least 5/6 as deep as the
+/// side's deepest cell, so labels do not jump with every small border change.
+const CENTRE_KEEP: (u32, u32) = (5, 6);
 
 impl Territory {
     pub fn new(map_width: usize, map_height: usize, side_count: usize, units: &[Unit], cities: &[Vec2]) -> Territory {
@@ -82,10 +109,16 @@ impl Territory {
             inputs: Vec::new(),
             previous_inputs: Vec::new(),
             influence: vec![vec![0f32; width * height]; side_count],
-            contours: None,
+            contours: vec![Vec::new(); side_count],
+            contour_versions: vec![u64::MAX; side_count],
+            side_versions: vec![0; side_count],
             cells: Vec::new(),
             computed_city_colors: Vec::new(),
             dirty: Vec::new(),
+            centres: vec![None; side_count],
+            centres_dirty: vec![true; side_count],
+            updates: 0,
+            centre_scratch: CentreScratch::default(),
         }
     }
 
@@ -175,12 +208,168 @@ impl Territory {
         }
         self.cells = cells;
         if self.regions.as_ref() != Some(&next) {
+            // A side's label depends only on its own cells, so only the sides that
+            // gained or lost cells are placed again.
+            let first = self.regions.is_none();
+            if let Some(old) = &self.regions {
+                for (&a, &b) in old.iter().zip(&next) {
+                    if a != b {
+                        for side in [a as usize, b as usize] {
+                            if side < self.side_count && !self.centres_dirty[side] {
+                                self.centres_dirty[side] = true;
+                            }
+                            if let Some(version) = self.side_versions.get_mut(side) {
+                                // Once per update: the version only needs to differ.
+                                *version = self.version + 1;
+                            }
+                        }
+                    }
+                }
+            } else {
+                self.centres_dirty.fill(true);
+                self.side_versions.fill(self.version + 1);
+            }
             self.regions = Some(next);
             self.version += 1;
+            if first {
+                self.place_labels();
+            }
+        }
+        self.updates += 1;
+        if self.updates % CENTRE_EVERY == 0 && self.centres_dirty.contains(&true) {
+            self.place_labels();
         }
         for i in 0..self.city_colors.len() {
             self.city_colors[i] = self.owner_at(cities[i]);
         }
+    }
+
+    /// The game's label positions (its territory_centres), checked against the 1.5.1
+    /// core: in each side's largest 4-connected piece of territory, the cell farthest
+    /// from the piece's edge or the map edge by a two-pass 3-4 chamfer distance, the
+    /// first such cell in x-major order (the first piece in that order wins a tie in
+    /// size). The previous cell stays while it is in that piece and still deep
+    /// enough (CENTRE_KEEP). Each side is worked out inside the box around its cells:
+    /// everything outside is another side's or off the map, which counts the same.
+    fn place_labels(&mut self) {
+        let changed = std::mem::replace(&mut self.centres_dirty, vec![false; self.side_count]);
+        self.update_centres(&changed);
+    }
+
+    fn update_centres(&mut self, changed: &[bool]) {
+        let Some(regions) = self.regions.as_ref() else { return };
+        let (w, h) = (self.width, self.height);
+        // Each side's bounding box: x0, x1, y0, y1 (inclusive).
+        let mut boxes = vec![(usize::MAX, 0usize, usize::MAX, 0usize); self.side_count];
+        for x in 0..w {
+            let column = &regions[x * h..(x + 1) * h];
+            for (y, &owner) in column.iter().enumerate() {
+                if let Some(b) = boxes.get_mut(owner as usize) {
+                    b.0 = b.0.min(x);
+                    b.1 = b.1.max(x);
+                    b.2 = b.2.min(y);
+                    b.3 = b.3.max(y);
+                }
+            }
+        }
+        let scratch = &mut self.centre_scratch;
+        for side in 0..self.side_count {
+            if !changed.get(side).copied().unwrap_or(true) {
+                continue;
+            }
+            let (x0, x1, y0, y1) = boxes[side];
+            if x0 == usize::MAX {
+                self.centres[side] = None;
+                continue;
+            }
+            let (bw, bh) = (x1 - x0 + 1, y1 - y0 + 1);
+            let own = |bx: usize, by: usize| regions[(x0 + bx) * h + y0 + by] as usize == side;
+            // Pieces in x-major order of their first cell; keep the largest.
+            let piece = &mut scratch.piece;
+            piece.clear();
+            piece.resize(bw * bh, u32::MAX);
+            let stack = &mut scratch.stack;
+            let (mut count, mut largest, mut largest_size) = (0u32, u32::MAX, 0usize);
+            for start in 0..bw * bh {
+                if piece[start] != u32::MAX || !own(start / bh, start % bh) {
+                    continue;
+                }
+                let id = count;
+                count += 1;
+                let mut size = 0;
+                piece[start] = id;
+                stack.push(start);
+                while let Some(i) = stack.pop() {
+                    size += 1;
+                    let (x, y) = (i / bh, i % bh);
+                    let neighbours = [(x > 0).then(|| i - bh), (x + 1 < bw).then(|| i + bh), (y > 0).then(|| i - 1), (y + 1 < bh).then(|| i + 1)];
+                    for n in neighbours.into_iter().flatten() {
+                        if piece[n] == u32::MAX && own(n / bh, n % bh) {
+                            piece[n] = id;
+                            stack.push(n);
+                        }
+                    }
+                }
+                if size > largest_size {
+                    (largest, largest_size) = (id, size);
+                }
+            }
+            // Chamfer distance inside the largest piece, with a border of zeros.
+            let (pw, ph) = (bw + 2, bh + 2);
+            let d = &mut scratch.distance;
+            d.clear();
+            d.resize(pw * ph, 0);
+            for bx in 0..bw {
+                for by in 0..bh {
+                    if piece[bx * bh + by] == largest {
+                        d[(bx + 1) * ph + by + 1] = u32::MAX;
+                    }
+                }
+            }
+            for x in 1..=bw {
+                for y in 1..=bh {
+                    let i = x * ph + y;
+                    if d[i] != 0 {
+                        d[i] = d[i].min(d[i - ph] + 3).min(d[i - 1] + 3).min(d[i - ph - 1] + 4).min(d[i - ph + 1] + 4);
+                    }
+                }
+            }
+            let mut best = (0usize, 0u32);
+            for x in (1..=bw).rev() {
+                for y in (1..=bh).rev() {
+                    let i = x * ph + y;
+                    if d[i] != 0 {
+                        d[i] = d[i].min(d[i + ph] + 3).min(d[i + 1] + 3).min(d[i + ph + 1] + 4).min(d[i + ph - 1] + 4);
+                    }
+                }
+            }
+            for x in 1..=bw {
+                for y in 1..=bh {
+                    let value = d[x * ph + y];
+                    if value > best.1 {
+                        best = ((x - 1) * bh + y - 1, value);
+                    }
+                }
+            }
+            let (bx, by) = (best.0 / bh, best.0 % bh);
+            let mut centre = (x0 + bx, y0 + by);
+            if let Some((px, py)) = self.centres[side] {
+                let inside = (x0..=x1).contains(&px) && (y0..=y1).contains(&py);
+                if inside {
+                    let (qx, qy) = (px - x0, py - y0);
+                    let deep = d[(qx + 1) * ph + qy + 1] as u64;
+                    if piece[qx * bh + qy] == largest && deep * CENTRE_KEEP.1 as u64 >= best.1 as u64 * CENTRE_KEEP.0 as u64 {
+                        centre = (px, py);
+                    }
+                }
+            }
+            self.centres[side] = Some(centre);
+        }
+    }
+
+    /// Label positions in world pixels: the middle of each side's label cell.
+    pub fn centre_points(&self) -> Vec<Option<Vec2>> {
+        self.centres.iter().map(|c| c.map(|(x, y)| Vec2::new(x as f64 * 10.0 + 5.0, y as f64 * 10.0 + 5.0))).collect()
     }
 
     pub fn owner_at(&self, point: Vec2) -> usize {
@@ -190,14 +379,16 @@ impl Territory {
     }
 
     /// The same polygons are returned until the grid changes.
+    /// Only the sides whose cells changed are extracted again.
     pub fn contours(&mut self) -> &Vec<Polygons> {
-        let stale = !matches!(&self.contours, Some((version, _)) if *version == self.version);
-        if stale {
-            let regions = self.regions.as_ref().expect("contours need a territory update");
-            let polygons = (0..self.side_count).map(|side| contours::extract(regions, side as u8, self.width, self.height)).collect();
-            self.contours = Some((self.version, polygons));
+        let regions = self.regions.as_ref().expect("contours need a territory update");
+        for side in 0..self.side_count {
+            if self.contour_versions[side] != self.side_versions[side] {
+                self.contours[side] = contours::extract(regions, side as u8, self.width, self.height);
+                self.contour_versions[side] = self.side_versions[side];
+            }
         }
-        &self.contours.as_ref().unwrap().1
+        &self.contours
     }
 
     pub fn grid_groups(&mut self, units: &[Unit], cities: &[Vec2]) -> (Vec<Vec<Vec<usize>>>, Vec<Vec<Vec<i32>>>) {

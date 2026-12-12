@@ -175,6 +175,36 @@ pub struct Replay {
     pub productions: HashMap<i32, Vec<Production>>,
 }
 
+/// The most colors a match has: free-for-alls take up to ten players since 1.5.1.
+pub const MAX_SIDES: usize = 10;
+
+/// The game's side colors, in side order.
+pub const SIDE_COLORS: [&str; MAX_SIDES] = ["blue", "red", "purple", "orange", "green", "cyan", "pink", "yellow", "brown", "grey"];
+
+/// The game's text and line color for each side, from its colour table.
+pub const SIDE_RGB: [[i32; 3]; MAX_SIDES] = [
+    [0, 0, 255],
+    [255, 0, 0],
+    [156, 0, 187],
+    [255, 140, 57],
+    [34, 177, 76],
+    [0, 162, 232],
+    [244, 174, 201],
+    [178, 178, 0],
+    [185, 122, 87],
+    [127, 127, 127],
+];
+
+/// The game's world size for a map image: 960-wide images play at 1600x900, the
+/// 3840-wide maps of large free-for-alls at 3840x2160, everything else at 1920x1080.
+pub fn world_size(image_width: usize) -> (usize, usize) {
+    match image_width {
+        960 => (1600, 900),
+        3840 => (3840, 2160),
+        _ => (1920, 1080),
+    }
+}
+
 /// System.Version: two to four components; a missing one compares as -1.
 fn parse_version(text: &str) -> Option<[i32; 4]> {
     let parts: Vec<&str> = text.split('.').collect();
@@ -215,7 +245,7 @@ impl Replay {
     }
 
     pub fn approximate_rules(&self) -> bool {
-        self.version != "1.4.1"
+        !matches!(self.version.as_str(), "1.4.1" | "1.5.1")
             || self.legacy_production
             || !matches!(self.source_mode.as_str(), "classic" | "experiment" | "avalanche" | "1v1" | "2v2" | "v3" | "v4" | "ffa")
     }
@@ -242,7 +272,7 @@ impl Replay {
     }
 
     pub fn colors(&self) -> &'static [&'static str] {
-        &["blue", "red", "purple", "orange"][..self.side_count()]
+        &SIDE_COLORS[..self.side_count().min(SIDE_COLORS.len())]
     }
 
     pub fn order_count(&self) -> usize {
@@ -432,8 +462,8 @@ impl ReplayMap {
             None => Vec::new(),
         };
         let infantry = sides(map, "infantry", 2)?;
-        if !(2..=4).contains(&infantry.len()) {
-            return Err("The simulation profile supports two to four colors.".into());
+        if !(2..=MAX_SIDES).contains(&infantry.len()) {
+            return Err(format!("The simulation profile supports two to {MAX_SIDES} colors."));
         }
         let tanks = sides(map, "tanks", infantry.len())?;
         let motorised = sides(map, "motorised", infantry.len())?;
@@ -461,7 +491,7 @@ impl ReplayMap {
             Some(value) => array(value)?.iter().map(|bridge| array(bridge)?.iter().map(point).collect()).collect::<Result<Vec<Vec<Vec2>>, String>>()?,
             None => Vec::new(),
         };
-        let (width, height) = if surface.width == 960 { (1600, 900) } else { (1920, 1080) };
+        let (width, height) = world_size(surface.width);
         let surface = surface.rasterize(&cities, &bridges, width, height, pygame_ce_raster)?;
         let capitals = match map.get("capitals") {
             Some(value) => array(value)?.iter().map(int32).collect::<Result<Vec<_>, _>>()?,

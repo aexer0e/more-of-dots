@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
 
-const COLORS: [[i32; 3]; 4] = [[0, 0, 255], [255, 0, 0], [156, 0, 187], [255, 140, 57]];
+use crate::replay::SIDE_RGB as COLORS;
 
 /// Straight-alpha RGBA rows, top first.
 pub struct Raster {

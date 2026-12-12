@@ -1,6 +1,7 @@
 // The picture a shared replay's link preview shows, drawn in the sharer's browser
 // in the layout of the tournament cards the build draws (scripts/og-cards.mjs).
 import { troopCurves } from "../replays/troop-lines";
+import { sidePalette } from "../shared/sides.js";
 
 const WIDTH = 1200,
   HEIGHT = 630,
@@ -10,11 +11,11 @@ const BLUE = "#8cc0ee",
   RED = "#ff8a8a",
   MUTED = "#c4cdc8",
   TEXT = "#eef4f0";
-const SIDE_COLORS = [BLUE, RED, "#c084fc", "#ffa25c"];
+const SIDE_COLORS = sidePalette([BLUE, RED, "#c084fc", "#ffa25c"]);
 
 // Raised when the card's design changes, so replays shared earlier get the new
 // card the next time they are shared.
-export const CARD_VERSION = 2;
+export const CARD_VERSION = 3;
 
 let fonts;
 // The card's font is published beside the site (og/Inter-*.ttf).
@@ -39,6 +40,29 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, r);
   ctx.fill();
+}
+
+/// Free-for-all players in two columns, in side order, each in their side's colour,
+/// ending at `bottom`. The text shrinks until the longest name fits its column.
+function drawNameGrid(ctx, names, bottom) {
+  const gap = 40,
+    column = (WIDTH - PAD_X * 2 - gap) / 2,
+    rows = Math.ceil(names.length / 2);
+  let size = Math.min(64, Math.floor(330 / rows / 1.18));
+  const widest = () => {
+    ctx.font = font(700, size);
+    return Math.max(...names.map((name) => ctx.measureText(name).width));
+  };
+  while (widest() > column && size > 22) size -= 2;
+  const line = size * 1.18;
+  names.forEach((name, i) => {
+    const row = Math.floor(i / 2);
+    let text = name;
+    ctx.font = font(700, size);
+    while (text.length > 1 && ctx.measureText(text).width > column) text = text.slice(0, -2) + "\u2026";
+    ctx.fillStyle = SIDE_COLORS[i] ?? TEXT;
+    ctx.fillText(text, PAD_X + (i % 2) * (column + gap), bottom - (rows - 1 - row) * line - size * 0.22);
+  });
 }
 
 /// A JPEG of the card: the replay's map, each side's troops, its players and its length and version.
@@ -83,7 +107,7 @@ export async function drawCard({ players, frames, version, picture, troops }, ba
   ctx.fillText("War of Dots Replays", PAD_X + 88, middle + 1);
 
   // Details as chips along the bottom, the first one highlighted.
-  const chips = [clock(frames), version ? `v${version}` : null].filter(Boolean);
+  const chips = [clock(frames), players.length > 2 ? `${players.length}P` : null, version ? `v${version}` : null].filter(Boolean);
   const chipHeight = 52,
     chipTop = HEIGHT - PAD_Y - chipHeight;
   let x = PAD_X;
@@ -97,30 +121,34 @@ export async function drawCard({ players, frames, version, picture, troops }, ba
     x += width + 14;
   });
 
-  // Players above them, each in their side's colour, shrunk to fit one line.
-  const names = players.length ? players : ["Unknown", "Unknown"];
-  const parts = names.flatMap((name, i) => (i ? [["vs", MUTED, 500], [name, [BLUE, RED][i] ?? TEXT, 700]] : [[name, BLUE, 700]]));
-  let size = 78;
-  const lineWidth = () => {
-    let total = 0;
-    for (const [text, , weight] of parts) {
-      ctx.font = font(weight, size);
-      total += ctx.measureText(text).width;
-    }
-    return total + size * 0.28 * (parts.length - 1);
-  };
-  while (lineWidth() > WIDTH - PAD_X * 2 && size > 36) size -= 2;
   ctx.textBaseline = "alphabetic";
   ctx.shadowColor = "rgba(0,0,0,0.65)";
   ctx.shadowBlur = 6;
   ctx.shadowOffsetY = 2;
-  x = PAD_X;
-  const baseline = chipTop - 28 - size * 0.22;
-  for (const [text, color, weight] of parts) {
-    ctx.font = font(weight, size);
-    ctx.fillStyle = color;
-    ctx.fillText(text, x, baseline);
-    x += ctx.measureText(text).width + size * 0.28;
+  const names = players.length ? players : ["Unknown", "Unknown"];
+  if (names.length > 2) {
+    drawNameGrid(ctx, names, chipTop - 24);
+  } else {
+    // Players above them, each in their side's colour, shrunk to fit one line.
+    const parts = names.flatMap((name, i) => (i ? [["vs", MUTED, 500], [name, SIDE_COLORS[i], 700]] : [[name, BLUE, 700]]));
+    let size = 78;
+    const lineWidth = () => {
+      let total = 0;
+      for (const [text, , weight] of parts) {
+        ctx.font = font(weight, size);
+        total += ctx.measureText(text).width;
+      }
+      return total + size * 0.28 * (parts.length - 1);
+    };
+    while (lineWidth() > WIDTH - PAD_X * 2 && size > 36) size -= 2;
+    x = PAD_X;
+    const baseline = chipTop - 28 - size * 0.22;
+    for (const [text, color, weight] of parts) {
+      ctx.font = font(weight, size);
+      ctx.fillStyle = color;
+      ctx.fillText(text, x, baseline);
+      x += ctx.measureText(text).width + size * 0.28;
+    }
   }
   return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("The card could not be drawn."))), "image/jpeg", 0.85));
 }

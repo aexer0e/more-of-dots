@@ -517,6 +517,34 @@ body[data-view="page"] {
     center / 11px no-repeat;
   box-shadow: none;
 }
+.dropdown[data-multi] .dropdown-menu button[aria-checked="mixed"]::before {
+  background: var(--accent)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2306192b' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M4 8h8'/%3E%3C/svg%3E")
+    center / 11px no-repeat;
+  box-shadow: none;
+}
+/* A free-for-all's player counts: a row of small toggles under FFA. */
+.dropdown-menu .ffa-counts {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 2px;
+  padding: 0 6px 4px 29px;
+}
+.dropdown[data-multi] .dropdown-menu button.ffa-count {
+  justify-content: center;
+  min-height: 26px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+.dropdown[data-multi] .dropdown-menu button.ffa-count::before {
+  display: none;
+}
+.dropdown[data-multi] .dropdown-menu button.ffa-count[aria-checked="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
 .dropdown-menu .count {
   margin-left: auto;
   padding: 0 0 0 var(--s-3);
@@ -837,6 +865,24 @@ body.dragging .dropzone {
 .troop-side-4 {
   color: #ffa25c;
 }
+.troop-side-5 {
+  color: #22b14c;
+}
+.troop-side-6 {
+  color: #00a2e8;
+}
+.troop-side-7 {
+  color: #f4aec9;
+}
+.troop-side-8 {
+  color: #b2b200;
+}
+.troop-side-9 {
+  color: #b97a57;
+}
+.troop-side-10 {
+  color: #7f7f7f;
+}
 .rep-labels {
   position: absolute;
   left: 12px;
@@ -923,6 +969,25 @@ button.player-name:focus-visible {
   row-gap: 2px;
   font-size: 16px;
 }
+/* Five or more players: two columns of names in side order. */
+.matchup.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: 10px;
+  row-gap: 0;
+  width: 100%;
+  font-size: 13px;
+  line-height: 1.15;
+}
+.matchup.grid .vs,
+.matchup.grid .player-rank {
+  display: none;
+}
+.matchup.grid .player-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .matchup .vs {
   flex: none;
   margin: 0 0.3em;
@@ -1002,6 +1067,24 @@ button.player-name[aria-pressed="true"] {
 }
 .orange {
   color: #ffa25c;
+}
+.green {
+  color: #22b14c;
+}
+.cyan {
+  color: #00a2e8;
+}
+.pink {
+  color: #f4aec9;
+}
+.yellow {
+  color: #b2b200;
+}
+.brown {
+  color: #b97a57;
+}
+.grey {
+  color: #7f7f7f;
 }
 .stack,
 .groups-list {

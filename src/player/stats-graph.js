@@ -1,4 +1,5 @@
-// The stats overlay as graphs of the last two minutes (layer 6). Each graph sits
+import { SIDE_RGB } from "../shared/sides.js";
+// The Stat graphs layer: graphs of the last two minutes. Each graph sits
 // in a corner of the 1920 by 1080 HUD: funds top right, troops with units bottom
 // right, casualties bottom left. Funds and casualties draw a line per side; funds
 // are valued with each side's income beside them. In a two-sided game troops are
@@ -68,12 +69,7 @@ export class StatHistory {
   }
 }
 
-const rgb = [
-  [0, 0, 255],
-  [255, 0, 0],
-  [156, 0, 187],
-  [255, 140, 57],
-];
+const rgb = SIDE_RGB;
 const GRAY = [200, 200, 200],
   ZERO = [255, 255, 255, 0.8],
   DOTTED = [0, 7],

@@ -14,7 +14,9 @@ use tiny_skia::{
 #[derive(Clone, Debug)]
 pub enum Draw {
     Image { name: String, position: [f64; 2], size: [f64; 2], alpha: f64, direction: [f64; 2], screen: bool, flip_y: bool },
-    Text { name: String, text: String, position: [f64; 2], color: [i32; 3], fix: String, font_size: i32, outline: f64 },
+    /// `icon` is an image and its size in 1920 by 1080 HUD pixels, drawn left of the
+    /// text with the pair centred on the position (territory labels).
+    Text { name: String, text: String, position: [f64; 2], color: [i32; 3], fix: String, font_size: i32, outline: f64, icon: Option<(String, [f64; 2])> },
     Circle { position: [f64; 2], radius: f64, color: [f64; 4] },
     Polygon { points: Vec<[f64; 2]>, color: [f64; 4] },
     Line { points: Vec<[f64; 2]>, color: [f64; 4], width: f64 },
@@ -155,7 +157,7 @@ impl Surface {
             Draw::Image { .. } | Draw::Text { .. } => {
                 let (name, mut pos, mut size, alpha, direction, screen, flipped) = match draw {
                     Draw::Image { name, position, size, alpha, direction, screen, flip_y } => (name.as_str(), *position, *size, *alpha, *direction, *screen, *flip_y),
-                    Draw::Text { name, text, position, color, fix, font_size, outline } => {
+                    Draw::Text { name, text, position, color, fix, font_size, outline, icon } => {
                         let signature = format!("{text}\u{0}{color:?}{font_size}{outline}{position:?}{fix}");
                         let cached = match self.text_cache.get(name.as_str()) {
                             Some(cached) if cached.0 == signature => (cached.1, cached.2),
@@ -174,6 +176,14 @@ impl Surface {
                         }
                         if fix == "right" {
                             pos[0] -= size[0] * 0.5;
+                        }
+                        if let Some((icon, icon_size)) = icon {
+                            let icon_size = [icon_size[0] * map[0] / 1920.0, icon_size[1] * map[1] / 1080.0];
+                            let gap = icon_size[0] * 0.2;
+                            let left = pos[0] - (icon_size[0] + gap + size[0]) * 0.5;
+                            let image = Draw::Image { name: icon.clone(), position: [left + icon_size[0] * 0.5, pos[1]], size: icon_size, alpha: 1.0, direction: [1.0, 0.0], screen: false, flip_y: false };
+                            self.draw(&image, view);
+                            pos[0] = left + icon_size[0] + gap + size[0] * 0.5;
                         }
                         (name.as_str(), pos, size, 1.0, [1.0, 0.0], false, false)
                     }
@@ -327,6 +337,10 @@ pub fn parse_draw(draw: &Value) -> Result<Draw, String> {
                 fix: string(draw, "fix")?,
                 font_size: field(draw, "fontSize")?.as_i64().ok_or("fontSize must be a number")? as i32,
                 outline: field(draw, "outline")?.as_f64().ok_or("outline must be a number")?,
+                icon: match (draw.get("icon").and_then(Value::as_str), draw.get("iconSize")) {
+                    (Some(icon), Some(size)) => Some((icon.to_string(), pair(size)?)),
+                    _ => None,
+                },
             }
         }
         "circle" => Draw::Circle { position: pair(field(draw, "position")?)?, radius: field(draw, "radius")?.as_f64().ok_or("radius must be a number")?, color: rgba(field(draw, "color")?)? },

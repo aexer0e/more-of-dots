@@ -10,7 +10,9 @@ import {
   drawBars,
   drawProduction,
   drawStats,
+  drawTerritoryLabels,
 } from "./overlays.js";
+import { SIDE_NAMES } from "../shared/sides.js";
 import { StatHistory } from "./stats-graph.js";
 let canvas,
   renderer,
@@ -29,7 +31,7 @@ export function initializeEngine(target, root, callbacks) {
   void Promise.all(artwork().map(asset)).catch(() => {});
   return renderer;
 }
-const colors = ["blue", "red", "purple", "orange"];
+const colors = SIDE_NAMES;
 const unitSprite = (dot) =>
   `${colors[dot.color]}_${dot.ship ? (dot.type === "tank" ? "heavy_ship" : "ship") : `${dot.type}_${dot.health / dot.max_health > 0.5 ? 100 : dot.health / dot.max_health > 0.15 ? 50 : 15}`}`;
 const unitSize = (dot) => {
@@ -249,8 +251,9 @@ export async function loadReplay(path) {
           key,
           await image(`data:image/png;base64,${label.image}`),
         );
-        // One line per player, teams in order.
-        player.labels.push({ key, size: label.size, line: player.labels.length });
+        // Teammates' names stack above their side's stats.
+        // `line` places it in the two-colour name column, one line per player, teams in order.
+        player.labels.push({ key, size: label.size, side, slot, line: player.labels.length });
       }
     }
     // Changing a layer or crossing a unit-health threshold never stalls on a new image decode.
@@ -281,6 +284,9 @@ function artwork() {
     "city_icon",
     "healing_icon",
     "forest_icon",
+    "swords_icon",
+    "coin_icon",
+    "cross_icon",
   ];
   for (const color of colors) {
     names.push(`${color}_flag`, `${color}_ship`, `${color}_heavy_ship`);
@@ -428,14 +434,21 @@ export async function paint(index) {
           icon[1],
         );
     }
-  if (player.options.stats) {
+  // Free-for-alls show each side's name and stats on its territory, as the game does
+  // since 1.5.1, with the graphs as a layer of their own. Two-colour matches keep the
+  // stats panel and the name column.
+  const territory = (state.core.strength?.length || 2) > 2;
+  if (territory ? player.options.graphs : player.options.stats || player.options.graphs) {
     drawStats(renderer, state, history);
     if (history.firstMissing(state.frame) >= 0) void backfill(state.frame);
   }
-  const viewScale = Math.min(canvas.width / worldW, canvas.height / worldH),
-    viewW = worldW * viewScale,
-    viewH = worldH * viewScale;
-  if (player.options.players)
+  if (territory) {
+    if (player.options.stats || player.options.players)
+      drawTerritoryLabels(renderer, state, player.mapSize, player.options, player.labels);
+  } else if (player.options.players) {
+    const viewScale = Math.min(canvas.width / worldW, canvas.height / worldH),
+      viewW = worldW * viewScale,
+      viewH = worldH * viewScale;
     for (const label of player.labels || []) {
       const width = (label.size[0] * viewW) / 1920,
         height = (label.size[1] * viewH) / 1080;
@@ -443,8 +456,7 @@ export async function paint(index) {
         label.key,
         [
           (canvas.width - viewW) / 2 + viewW * 0.00313 + width / 2,
-          (canvas.height - viewH) / 2 +
-            viewH * (1 / 30 + label.line / 18),
+          (canvas.height - viewH) / 2 + viewH * (1 / 30 + label.line / 18),
         ],
         [width, height],
         1,
@@ -452,6 +464,7 @@ export async function paint(index) {
         true,
       );
     }
+  }
   if (player.options.produce) drawProduction(renderer, state);
   await renderer.finish();
   if (request === player.pending)

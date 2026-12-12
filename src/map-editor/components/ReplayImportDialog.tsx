@@ -211,9 +211,9 @@ function NewMapPanel({ onCreate }: { onCreate: (name: string, teams: number, lar
       </label>
       <div className="map-new-field">
         <span id="mapNewTeams">Teams</span>
-        <div className="map-new-choice" role="radiogroup" aria-labelledby="mapNewTeams">
+        <div className="map-new-choice team-counts" role="radiogroup" aria-labelledby="mapNewTeams">
           {TEAM_COUNTS.map((count) => (
-            <button key={count} type="button" role="radio" aria-checked={teams === count} onClick={() => setTeams(count)}>{count} teams</button>
+            <button key={count} type="button" role="radio" aria-checked={teams === count} aria-label={`${count} teams`} onClick={() => setTeams(count)}>{count}</button>
           ))}
         </div>
       </div>

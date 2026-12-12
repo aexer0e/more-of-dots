@@ -98,8 +98,8 @@ pub(super) fn validate_publish(data: &Value) -> Result<(), String> {
 fn validate_content(data: &Value) -> Result<(), String> {
     // The game has no map mode: the unit lists give the number of teams.
     let teams = data["infantry"].as_array().map(Vec::len).unwrap_or(0);
-    if !(2..=4).contains(&teams) {
-        return Err("A map needs 2 to 4 teams.".into());
+    if !(2..=crate::MAX_TEAMS).contains(&teams) {
+        return Err(format!("A map needs 2 to {} teams.", crate::MAX_TEAMS));
     }
     let (width, height) = map_dimensions(data);
     let (logical_width, logical_height) = if (width, height) == (960, 540) {
@@ -550,6 +550,20 @@ mod tests {
         let large = store.create("Island war", 3, true).unwrap();
         assert_eq!(large.file_name, "Island war 2.txt");
         assert_eq!((large.width, large.height, large.team_count), (1920, 1080, 3));
+    }
+
+    #[test]
+    fn free_for_all_maps_have_up_to_ten_teams() {
+        let (_root, store) = store();
+        let mut ten = default_game_map_value(10).unwrap();
+        assert_eq!(ten["infantry"].as_array().unwrap().len(), 10);
+        ten["infantry"] = json!((0..10).map(|i| json!([[100 + 100 * i, 100]])).collect::<Vec<_>>());
+        let saved = store.save(&store.create("ten", 10, false).unwrap().id, ten.clone()).unwrap();
+        assert_eq!(saved.team_count, 10);
+        let mut eleven = ten;
+        eleven["infantry"].as_array_mut().unwrap().push(json!([[50, 50]]));
+        eleven["tanks"].as_array_mut().unwrap().push(json!([]));
+        assert!(validate_publish(&eleven).unwrap_err().contains("2 to 10 teams"));
     }
 
     #[test]

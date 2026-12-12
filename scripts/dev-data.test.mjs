@@ -48,6 +48,11 @@ test('installed map discovery refreshes after updates and excludes user map fold
     await fs.mkdir(path.join(root, 'assets/fahero_maps'), { recursive: true });
     for (const folder of ['fahero_maps', 'zolamare_maps']) await fs.writeFile(path.join(root, `assets/${folder}/map37.png`), folder);
     assert.deepEqual(await (await readInstalledMaps(root)).identity({ map: '37' }), { mapKey: 'vanilla:assets/zolamare_maps/map37.png', mapLabel: 'Zolamare 37' });
+    // The free-for-all maps are numbered maps in custom_maps; its other images are not official.
+    await fs.writeFile(path.join(root, 'assets/custom_maps/map800.png'), 'ten players');
+    const withFfa = await readInstalledMaps(root);
+    assert.deepEqual(await withFfa.identity({ map: '800' }), { mapKey: 'vanilla:assets/custom_maps/map800.png', mapLabel: 'FFA 800' });
+    assert.equal(await withFfa.isVanilla({ map: { path: 'assets/custom_maps/custom.png' } }), false);
   } finally {
     assert.ok(path.resolve(root).startsWith(path.resolve(os.tmpdir()) + path.sep));
     await fs.rm(root, { recursive: true });

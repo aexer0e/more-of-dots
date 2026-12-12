@@ -16,7 +16,7 @@ import { cached, leaderboardRankIndex, retrieve, type Snapshot } from "./leaderb
 import MapEditorApp from "./map-editor/App";
 import "./styles.css";
 import "./replays/styles.css";
-import { MATCH_TYPES, REPLAY_VARIANTS, matchType, matchesReplay, matchupTitle, replaySuggestions, toggleMatchType, type PlayerSuggestion, type ReplayVariant, type ReplayFilterRecord, type ReplayFilters, type ReplaySuggestion } from "./replays/filters";
+import { FFA_TYPES, MODE_GROUPS, REPLAY_VARIANTS, matchType, modeSummary, matchesReplay, matchupTitle, replaySuggestions, toggleMatchType, type PlayerSuggestion, type ReplayVariant, type ReplayFilterRecord, type ReplayFilters, type ReplaySuggestion } from "./replays/filters";
 import { parseTroopStore, troopLinesMarkup, type TroopSides } from "./replays/troop-lines";
 import { VirtualGrid } from "./replays/virtual-grid";
 
@@ -140,10 +140,11 @@ let browserBulkDownloadInFlight = false;
 let browserError = "";
 let browserSearch = "";
 let browserHideUnmatched = true;
-let browserMapSources = new Set<ReplayVariant>(REPLAY_VARIANTS.map(variant => variant.value));
+// Mode and Map filters: nothing chosen shows every replay, as does choosing everything.
+let browserMapSources = new Set<ReplayVariant>();
 let browserSelectedMap: { key: string; label: string } | null = null;
 let browserSelectedPlayer: string | null = null;
-let browserSelectedTypes = new Set(MATCH_TYPES);
+let browserSelectedTypes = new Set<string>();
 let browserDurationBounds = { min: 0, max: 0 };
 let browserDurationRange = { min: 0, max: 0 };
 let browserSuggestionOpen = false;
@@ -586,9 +587,26 @@ function replayMatchType(replay: ReplayBrowserItem): string {
   return matchType(replay.mode, new Set(replay.players.map((player) => player.teamIndex)).size, replay.teamSize ?? 1);
 }
 
+function modeFilterSummary(): string {
+  return `Mode: ${modeSummary(browserSelectedTypes)}`;
+}
+
+/** The Mode menu: one row per format, the free-for-alls as one row with a choice of player counts. */
+function modeFilterMenu(disabled: boolean): string {
+  const off = disabled ? "disabled" : "";
+  return MODE_GROUPS.map(group => {
+    if (group.types.length === 1) {
+      const type = group.types[0];
+      return `<label><input class="type-filter" type="checkbox" value="${escapeHtml(type)}" ${browserSelectedTypes.has(type) ? "checked" : ""} ${off}><span>${escapeHtml(group.label)}</span><span class="filter-count" data-mode-count="${escapeHtml(type)}"></span></label>`;
+    }
+    const all = group.types.every(type => browserSelectedTypes.has(type));
+    const counts = group.types.map(type => `<label class="ffa-count" title="${escapeHtml(type.replace("P", " players"))}"><input class="type-filter" type="checkbox" value="${escapeHtml(type)}" ${browserSelectedTypes.has(type) ? "checked" : ""} ${off}><span>${escapeHtml(type.replace("P", ""))}</span></label>`).join("");
+    return `<label><input class="ffa-filter" type="checkbox" ${all ? "checked" : ""} ${off}><span>${escapeHtml(group.label)}</span><span class="filter-count" data-mode-group-count="${escapeHtml(group.label)}"></span></label><div class="ffa-counts" role="group" aria-label="Players in a free-for-all">${counts}</div>`;
+  }).join("");
+}
+
 function filterSummary(name: string, selected: string[], total: number): string {
-  if (selected.length === total) return `${name}: All`;
-  if (!selected.length) return `${name}: None`;
+  if (!selected.length || selected.length === total) return `${name}: All`;
   return selected.length <= 2 ? `${name}: ${selected.join(", ")}` : `${name}: ${selected.length} of ${total}`;
 }
 
@@ -1111,7 +1129,13 @@ function updateBrowserFilterUi() {
   }
   document.querySelectorAll<HTMLElement>("[data-mode-count]").forEach(element => setText(element, String(modeCounts.get(element.dataset.modeCount ?? "") ?? 0)));
   document.querySelectorAll<HTMLElement>("[data-variant-count]").forEach(element => setText(element, String(variantCounts.get(element.dataset.variantCount ?? "") ?? 0)));
-  setText(document.querySelector("#modeFilterSummary"), filterSummary("Mode", MATCH_TYPES.filter(type => browserSelectedTypes.has(type)), MATCH_TYPES.length));
+  document.querySelectorAll<HTMLElement>("[data-mode-group-count]").forEach(element => setText(element, String(FFA_TYPES.reduce((sum, type) => sum + (modeCounts.get(type) ?? 0), 0))));
+  document.querySelectorAll<HTMLInputElement>(".ffa-filter").forEach(input => {
+    const chosen = FFA_TYPES.filter(type => browserSelectedTypes.has(type)).length;
+    input.checked = chosen === FFA_TYPES.length;
+    input.indeterminate = chosen > 0 && chosen < FFA_TYPES.length;
+  });
+  setText(document.querySelector("#modeFilterSummary"), modeFilterSummary());
   setText(document.querySelector("#variantFilterSummary"), filterSummary("Map", REPLAY_VARIANTS.filter(variant => browserMapSources.has(variant.value)).map(variant => variant.label), REPLAY_VARIANTS.length));
 }
 
@@ -1131,8 +1155,8 @@ function updateCardFilterButtons(card: HTMLElement) {
 function clearReplayFilter(kind: string) {
   if (kind === "map" || kind === "all") browserSelectedMap = null;
   if (kind === "player" || kind === "all") browserSelectedPlayer = null;
-  if (kind === "mode" || kind === "all") browserSelectedTypes = new Set(MATCH_TYPES);
-  if (kind === "source" || kind === "all") browserMapSources = new Set(REPLAY_VARIANTS.map(variant => variant.value));
+  if (kind === "mode" || kind === "all") browserSelectedTypes = new Set();
+  if (kind === "source" || kind === "all") browserMapSources = new Set();
   if (kind === "duration" || kind === "all") {
     const min = document.querySelector<HTMLInputElement>("#durationMin");
     const max = document.querySelector<HTMLInputElement>("#durationMax");
@@ -1201,6 +1225,8 @@ function renderReplayCard(replay: ReplayBrowserItem, replayIndex: number): strin
     else teams.push([{ player, index }]);
   });
   const hasTeams = teams.some((team) => team.length > 1);
+  // Five or more free-for-all players are listed in two columns.
+  const ffaGrid = !hasTeams && teams.length >= 5;
   const renderPlayer = ({ player, index }: { player: ReplayBrowserPlayer; index: number }) => {
     const rank = browserLeaderboardRanks.get(player.name.trim().toLocaleLowerCase());
     const rankCaption = rank == null
@@ -1211,7 +1237,7 @@ function renderReplayCard(replay: ReplayBrowserItem, replayIndex: number): strin
   const names = teams
     .map((team, teamIndex) => {
       // Free-for-all matchups wrap after two players; teammates stack vertically.
-      const separator = teamIndex === 0
+      const separator = teamIndex === 0 || ffaGrid
         ? ""
         : hasTeams
         ? `<span class="matchup-separator">vs</span>`
@@ -1258,7 +1284,7 @@ function renderReplayCard(replay: ReplayBrowserItem, replayIndex: number): strin
       </time>
       <div class="replay-meta">
         <div class="players">
-          <div class="matchup player-count-${replay.players.length} ${hasTeams ? "has-teams" : ""}">${names}</div>
+          <div class="matchup player-count-${replay.players.length} ${hasTeams ? "has-teams" : ""} ${ffaGrid ? "is-ffa-grid" : ""}">${names}</div>
           ${winnerLine}
         </div>
       </div>
@@ -1979,13 +2005,13 @@ function renderReplayBrowser() {
         </div>
         <div class="filter-controls">
           <details class="filter-dropdown" ${browserReplays.length ? "" : "data-disabled"}>
-            <summary id="modeFilterSummary" aria-label="Match mode filters">${escapeHtml(filterSummary("Mode", MATCH_TYPES.filter(type => browserSelectedTypes.has(type)), MATCH_TYPES.length))}</summary>
+            <summary aria-label="Match mode filters"><span id="modeFilterSummary" class="filter-summary-text">${escapeHtml(modeFilterSummary())}</span></summary>
             <div class="filter-menu" role="group" aria-label="Match mode filters">
-              ${MATCH_TYPES.map(type => `<label><input class="type-filter" type="checkbox" value="${escapeHtml(type)}" ${browserSelectedTypes.has(type) ? "checked" : ""} ${browserReplays.length ? "" : "disabled"}><span>${escapeHtml(type)}</span><span class="filter-count" data-mode-count="${escapeHtml(type)}"></span></label>`).join("")}
+              ${modeFilterMenu(!browserReplays.length)}
             </div>
           </details>
           <details class="filter-dropdown" ${browserReplays.length ? "" : "data-disabled"}>
-            <summary id="variantFilterSummary" aria-label="Map filters">${escapeHtml(filterSummary("Map", REPLAY_VARIANTS.filter(variant => browserMapSources.has(variant.value)).map(variant => variant.label), REPLAY_VARIANTS.length))}</summary>
+            <summary aria-label="Map filters"><span id="variantFilterSummary" class="filter-summary-text">${escapeHtml(filterSummary("Map", REPLAY_VARIANTS.filter(variant => browserMapSources.has(variant.value)).map(variant => variant.label), REPLAY_VARIANTS.length))}</span></summary>
             <div class="filter-menu" role="group" aria-label="Map filters">
               ${REPLAY_VARIANTS.map(variant => `<label><input class="source-filter" type="checkbox" value="${variant.value}" ${browserMapSources.has(variant.value) ? "checked" : ""} ${browserReplays.length ? "" : "disabled"}><span>${escapeHtml(variant.label)}</span><span class="filter-count" data-variant-count="${variant.value}"></span></label>`).join("")}
             </div>
@@ -2206,6 +2232,17 @@ function bindBrowserEvents() {
     input.addEventListener("change", () => {
       if (input.checked) browserSelectedTypes.add(input.value);
       else browserSelectedTypes.delete(input.value);
+      updateBrowserFilterUi();
+      refreshBrowserSuggestions(false);
+      scheduleBrowserSearch();
+    });
+  });
+  document.querySelectorAll<HTMLInputElement>(".ffa-filter").forEach(input => {
+    input.addEventListener("change", () => {
+      for (const type of FFA_TYPES) {
+        if (input.checked) browserSelectedTypes.add(type);
+        else browserSelectedTypes.delete(type);
+      }
       updateBrowserFilterUi();
       refreshBrowserSuggestions(false);
       scheduleBrowserSearch();

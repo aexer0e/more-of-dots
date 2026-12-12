@@ -23,12 +23,14 @@
 //                replay {size}, start {delay}, turn {turn, commands}, log {turns},
 //                desync {turn}, declined {side}, error {error}
 import { MAX_SIZE } from "./replay.js";
+import { MAX_SIDES } from "../../src/shared/sides.js";
 
 export const PIECE = 256 << 10;
 const TURN_MS = 500;
 // The game waits 150 frames before an online match starts.
 const START_DELAY_MS = 5000;
-const MAX_PLAYERS = 8;
+// Every seat of a ten-player free-for-all, and some watchers.
+const MAX_PLAYERS = 16;
 // A big map's orders for thousands of units (packed into groups by the page).
 const MAX_MESSAGE = 1 << 20;
 const MAX_ORDERS = 10000;
@@ -121,7 +123,7 @@ export class MatchRoom {
             const size = Number(message.size);
             if (!Number.isInteger(size) || size <= 0 || size > MAX_SIZE) return fail("This replay is too large to play.");
             this.frame = Math.max(0, Math.trunc(Number(message.frame) || 0));
-            this.sides = Math.min(4, Math.max(2, Math.trunc(Number(message.sides) || 2)));
+            this.sides = Math.min(MAX_SIDES, Math.max(2, Math.trunc(Number(message.sides) || 2)));
             this.title = String(message.title ?? "").slice(0, 120);
             if (message.kind === "experiment") {
               this.kind = "experiment";
@@ -191,7 +193,7 @@ export class MatchRoom {
           if (!player.host || this.started || this.kind !== "experiment" || upload) return;
           const size = Number(message.size);
           if (!Number.isInteger(size) || size <= 0 || size > MAX_SIZE) return send({ type: "error", error: "This map is too large to play." });
-          this.sides = Math.min(4, Math.max(2, Math.trunc(Number(message.sides) || 2)));
+          this.sides = Math.min(MAX_SIDES, Math.max(2, Math.trunc(Number(message.sides) || 2)));
           this.title = String(message.title ?? "").slice(0, 120);
           this.map = String(message.map ?? "").slice(0, 40) || null;
           // Seats the new map does not have become watchers.

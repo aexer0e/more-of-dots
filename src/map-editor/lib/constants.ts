@@ -1,3 +1,4 @@
+import { MAX_SIDES, SIDE_LABELS, sidePalette } from '../../shared/sides.js';
 import type { ToolId } from './types';
 
 export let CANVAS_WIDTH = 960;
@@ -19,35 +20,25 @@ export const DEFAULT_BRUSH_SIZE = 10;
 export const HISTORY_LIMIT = 40;
 export const DEFAULT_TERRAIN_HEX = '#A1C246';
 
-// Player slots map directly to colors in this fixed order.
-// Slot 0 = Player 1, slot 1 = Player 2, and so on:
-//   2 teams -> blue vs red
-//   3 teams -> blue, red, purple
-//   4 teams -> blue, red, purple, orange
-export const TEAM_COLORS = ['blue', 'red', 'purple', 'orange'] as const;
+// Player slots map directly to colors in the game's fixed order (src/shared/sides.js).
+// Slot 0 = Player 1, slot 1 = Player 2, and so on: 2 teams are blue and red, 3 add
+// purple, and free-for-all maps go up to 10 teams.
+export const TEAM_COLORS = ['blue', 'red', 'purple', 'orange', 'green', 'cyan', 'pink', 'yellow', 'brown', 'grey'] as const;
 
 export type TeamColor = (typeof TEAM_COLORS)[number];
 
-export const TEAM_LABELS: Record<TeamColor, string> = {
-  blue: 'Blue',
-  red: 'Red',
-  purple: 'Purple',
-  orange: 'Orange',
-};
+export const TEAM_LABELS = Object.fromEntries(TEAM_COLORS.map((color, i) => [color, SIDE_LABELS[i]])) as Record<TeamColor, string>;
 
-export const TEAM_ACCENTS: Record<TeamColor, string> = {
-  blue: '#4b8dff',
-  red: '#eb5a58',
-  purple: '#b881ff',
-  orange: '#ff9c47',
-};
+export const TEAM_ACCENTS = Object.fromEntries(TEAM_COLORS.map((color, i) =>
+  [color, sidePalette(['#4b8dff', '#eb5a58', '#b881ff', '#ff9c47'])[i]])) as Record<TeamColor, string>;
 
 // A team is just a dense player slot. The color is whatever sits at that slot.
 export function teamColorForIndex(teamIndex: number): TeamColor {
   return TEAM_COLORS[teamIndex % TEAM_COLORS.length];
 }
 
-export const TEAM_COUNTS = [2, 3, 4] as const;
+export const MAX_TEAMS = MAX_SIDES;
+export const TEAM_COUNTS = Array.from({ length: MAX_TEAMS - 1 }, (_, i) => i + 2);
 
 export const TERRAIN_COLORS = [
   { name: 'Plains', hex: '#A1C246' },

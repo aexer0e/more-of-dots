@@ -1,7 +1,7 @@
 // The list of every shared replay, for the site's All replays section:
 //   GET /replays?sort=&modes=&maps=&player=&map=&q=&refs=&min=&max=&offset=&limit=
 //     sort    newest (the default), oldest, shortest or longest
-//     modes   match formats to show, comma separated (1v1,2v2,3P,4P,Experiment,Avalanche); all when left out
+//     modes   match formats to show, comma separated (1v1,2v2,3P to 10P,Experiment,Avalanche); all when left out
 //     maps    vanilla, custom or both; both when left out
 //     player  one player's replays, by exact name in any case
 //     map     one map's replays, by its keys, comma separated (an official map can be
@@ -24,8 +24,9 @@
 // and map are kept by triggers (migrations/0005_stats.sql), so suggestions without
 // other filters read only those totals.
 import { details, fromBase64, replayText } from "./replay.js";
+import { MAX_SIDES } from "../../src/shared/sides.js";
 
-export const MATCH_TYPES = ["1v1", "2v2", "3P", "4P", "Experiment", "Avalanche"];
+export const MATCH_TYPES = ["1v1", "2v2", ...Array.from({ length: MAX_SIDES - 2 }, (_, i) => `${i + 3}P`), "Experiment", "Avalanche"];
 const MAX_THUMB = 768 << 10;
 const MAX_PAGE = 48;
 const MAX_KEYS = 200;
@@ -75,7 +76,7 @@ async function describeSome(env, count) {
 /// A card's troop lines as they are kept: one list of whole numbers per side, or null
 /// when they are not that. An empty list marks a replay that could not be simulated.
 export function troopsOf(value) {
-  const ok = Array.isArray(value) && value.length <= 4
+  const ok = Array.isArray(value) && value.length <= MAX_SIDES
     && value.every((side) => Array.isArray(side) && side.length <= 64
       && side.every((n) => Number.isInteger(n) && n >= 0 && n <= 1_000_000));
   return ok ? JSON.stringify(value) : null;

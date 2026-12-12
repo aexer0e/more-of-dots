@@ -93,10 +93,10 @@ pub struct MapSurface {
     mountain_near: Vec<bool>,
 }
 
-/// The most battlefield pixels rasterized one for one: twice the game's largest map.
+/// The most battlefield pixels rasterized one for one: the game's largest map (3840x2160).
 /// A larger battlefield (the site's big maps, up to 16000x9000) would need hundreds of
 /// megabytes, so its terrain stays at the image's resolution and is looked up scaled.
-const FULL_RASTER_LIMIT: usize = 1920 * 1080 * 2;
+const FULL_RASTER_LIMIT: usize = 3840 * 2160;
 
 /// Where map files are found: the installed game, the player's replay folders
 /// and the maps bundled with the engine. The browser supplies maps in memory.

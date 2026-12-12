@@ -1,9 +1,9 @@
-import { CANVAS_HEIGHT, CANVAS_WIDTH, DEFAULT_TERRAIN_HEX } from './constants';
+import { CANVAS_HEIGHT, CANVAS_WIDTH, DEFAULT_TERRAIN_HEX, MAX_TEAMS } from './constants';
 import { loadImageFromFile, quantizeCanvasContext } from './editorUtils';
 import { mergeShocks } from './preview';
 import type { Bridge, EditorSnapshot, MapData, Point, StoredMap } from './types';
 
-const clampTeams = (count: number) => Math.max(2, Math.min(4, count));
+const clampTeams = (count: number) => Math.max(2, Math.min(MAX_TEAMS, count));
 
 /** The game has no map mode: a map has as many teams as it has unit lists. */
 export function inferTeamCount(data: Partial<MapData> | null | undefined): number {

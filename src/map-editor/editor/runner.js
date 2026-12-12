@@ -3,12 +3,13 @@
 // engine from the map's first frame. Every team's units take orders; the selected
 // team's economy is shown. Production, surrender, peace and chat are not part of a
 // test match, and there is no fog of war.
+import { SIDE_LABELS, SIDE_NAMES } from "../../shared/sides.js";
 import { Game } from "../../play/game.js";
 import { readTerrain } from "../../play/orders.js";
 import { prepareMap } from "../../player/map.js";
 
-const COLORS = ["blue", "red", "purple", "orange"];
-const NAMES = ["Blue", "Red", "Purple", "Orange"];
+const COLORS = SIDE_NAMES;
+const NAMES = SIDE_LABELS;
 
 const artwork = () => {
   const names = ["capital", "ship_icon", "water_icon", "city_icon", "healing_icon", "forest_icon"];

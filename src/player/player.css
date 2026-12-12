@@ -434,7 +434,7 @@ button svg.solid {
   background: rgba(30, 42, 44, 0.95);
 }
 
-/* Layer rail: eight one-click toggles matching shortcuts 1–8. */
+/* Layer rail: nine one-click toggles matching shortcuts 1–9. */
 .rail {
   position: fixed;
   right: 12px;

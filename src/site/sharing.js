@@ -136,7 +136,8 @@ export const publishedMaps = () =>
   (mapIndex ??= fetch(`${base}maps/index.json`, revalidate).then((r) => (r.ok ? r.json() : [])).catch(() => []).then((list) => new Set(list)));
 /// The picture of an official map a replay names, found the way More of Dots
 /// finds it in the game: by its image path, or by number in each map set.
-/// Zolamare comes first because the game gives it the numbers both sets use.
+/// Zolamare comes first because the game gives it the numbers both sets use. The
+/// free-for-all maps (300 and up) are in the game's custom_maps folder.
 export function mapPicture(ref, maps) {
   const found = officialMap(ref, maps);
   return found ? `${base}maps/${found}` : null;
@@ -145,7 +146,7 @@ function officialMap(ref, maps) {
   if (!ref) return null;
   const name = String(ref).replaceAll("\\", "/").toLowerCase();
   const candidates = /^\d+$/.test(name)
-    ? ["zolamare", "fahero", "eronion"].map((set) => `assets/${set}_maps/map${name}.png`).concat(`map${name}.png`)
+    ? ["zolamare", "fahero", "eronion", "custom"].map((set) => `assets/${set}_maps/map${name}.png`).concat(`map${name}.png`)
     : [name, name.split("/").pop()];
   return candidates.find((candidate) => maps.has(candidate)) ?? null;
 }
@@ -181,5 +182,6 @@ export function mapName(ref, maps) {
   const found = officialMap(ref, maps);
   const match = found && /(?:(\w+?)_maps\/)?map(\d+)\.png$/.exec(found);
   if (!match) return null;
+  if (match[1] === "custom") return `FFA ${match[2]}`;
   return match[1] ? `${match[1][0].toUpperCase()}${match[1].slice(1)} ${match[2]}` : `Map ${match[2]}`;
 }

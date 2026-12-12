@@ -11,6 +11,12 @@
   --red: #ff4a4a;
   --purple: #b04ad0;
   --orange: #ff9a4d;
+  --green: #22b14c;
+  --cyan: #00a2e8;
+  --pink: #f4aec9;
+  --yellow: #b2b200;
+  --brown: #b97a57;
+  --grey: #7f7f7f;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }

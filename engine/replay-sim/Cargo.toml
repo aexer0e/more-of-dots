@@ -25,6 +25,10 @@ ryu = "1"
 tiny-skia = { version = "0.11", optional = true }
 ttf-parser = { version = "0.25", optional = true }
 
+# Native builds work out each side's outlines for paying on several threads.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rayon = "1"
+
 [features]
 default = ["render"]
 # The renderer, render worker and video export; the browser build leaves them out.

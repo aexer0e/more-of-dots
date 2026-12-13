@@ -40,6 +40,16 @@ export class RecordReader {
     this.started = false;
   }
   push(bytes) {
+    // The engine writes a record's header, then its payload in one piece: a payload
+    // that arrives alone, in a buffer of its own, is used as it is, without copies.
+    if (this.started && this.pending.length === 5 && bytes.byteOffset === 0 && bytes.buffer.byteLength === bytes.length) {
+      const kind = this.pending[0],
+        length = new DataView(this.pending.buffer, this.pending.byteOffset, 5).getUint32(1, true);
+      if (bytes.length === length) {
+        this.pending = new Uint8Array(0);
+        return this.record(kind, bytes);
+      }
+    }
     if (this.pending.length) {
       const joined = new Uint8Array(this.pending.length + bytes.length);
       joined.set(this.pending);
@@ -59,10 +69,13 @@ export class RecordReader {
       const kind = bytes[at],
         payload = bytes.slice(at + 5, at + 5 + length);
       at += 5 + length;
-      if (kind === STATIC_RECORD) this.handlers.static(JSON.parse(text.decode(payload)));
-      else if (kind === CHUNK_RECORD) this.handlers.chunk(payload);
+      this.record(kind, payload);
     }
     this.pending = bytes.slice(at);
+  }
+  record(kind, payload) {
+    if (kind === STATIC_RECORD) this.handlers.static(JSON.parse(text.decode(payload)));
+    else if (kind === CHUNK_RECORD) this.handlers.chunk(payload);
   }
   // The stream must end on a record boundary.
   finish() {

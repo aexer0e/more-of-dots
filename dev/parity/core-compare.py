@@ -11,6 +11,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument('replay')
 ap.add_argument('--frames', type=int)
 ap.add_argument('--every', type=int, default=1)
+ap.add_argument('--start', type=int, default=0, help='compare only from this frame on')
 ap.add_argument('--tol', type=float, default=1e-9)
 ap.add_argument('--engine', default=oracle.ENGINE)
 ap.add_argument('--show', type=int, default=6)
@@ -20,7 +21,7 @@ rep = oracle.load(args.replay)
 end = int(rep.get('end', 0))
 last = end if args.frames is None else min(end, args.frames)
 world = oracle.build(args.replay)
-cmd = [args.engine, args.replay, '--game-dir', oracle.GAME, '--max-frame', str(last), '--sample-every', str(args.every), '-o', '-']
+cmd = [args.engine, args.replay, '--game-dir', oracle.GAME, '--max-frame', str(last), '--sample-every', str(args.every), '--sample-from', str(args.start), '-o', '-']
 proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 ours = {}
 
@@ -41,13 +42,14 @@ for frame in range(last + 1):
     data = rep.get(str(frame))
     if data:
         world.unpack_data(data)
-    if frame % args.every == 0:
+    sampled = frame % args.every == 0 and (frame == 0 or frame >= args.start)
+    if sampled:
         e = next(it)
         assert e['frame'] == frame, (e['frame'], frame)
         ecore = json.loads(e['core']) if isinstance(e['core'], str) else e['core']
         if ecore.get('winner') is not None and our_winner is None:
             our_winner = (frame, ecore['winner'])
-    if first_diff is None and frame % args.every == 0:
+    if first_diff is None and sampled:
         snap = world.snapshot(10 ** 9)
         dots = json.loads(e['dots']) if isinstance(e['dots'], str) else e['dots']
         mine = {d['id']: d for d in dots}

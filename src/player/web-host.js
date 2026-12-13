@@ -5,6 +5,9 @@ import { chunkHeader } from "./frames.js";
 
 const base = new URL(import.meta.env.BASE_URL, document.baseURI).href;
 const files = new Map();
+// Whether the engine can be suspended while it waits for another worker
+// (WebAssembly JS Promise Integration), as keeping the territory apart needs.
+const canHost = typeof WebAssembly.Suspending === "function" && typeof WebAssembly.promising === "function";
 
 export function addFile(file) {
   files.set(file.name, file);
@@ -87,11 +90,40 @@ class Replay {
   async start() {
     const file = files.get(this.path) ?? (await this.download());
     if (this.complete) return;
+    const simulated = /\.(repsim|jsonl)$/i.test(this.path);
     this.worker = new Worker(new URL("./web-engine.js", import.meta.url), { type: "module" });
-    this.worker.onmessage = ({ data }) => this.receive(data);
-    this.worker.onerror = (event) =>
-      this.receive({ kind: "done", error: event.message || "The replay engine stopped." });
-    this.worker.postMessage({ file, base, simulated: /\.(repsim|jsonl)$/i.test(this.path) });
+    // The engine's records come through a second worker, which finishes chunks
+    // (outlines, deflating) while the engine simulates (chunk-worker.js).
+    this.finisher = new Worker(new URL("./chunk-worker.js", import.meta.url), { type: "module" });
+    this.workers = [this.worker, this.finisher];
+    const channel = new MessageChannel();
+    this.finisher.onmessage = ({ data }) => this.receive(data);
+    // Where the browser can suspend the engine while it waits, the territory is kept
+    // in a third worker (territory-worker.js) and chunk frames are deflated in a
+    // fourth (deflate-worker.js), as the desktop engine does on threads.
+    const hosted = !simulated && canHost;
+    let engine = { file, base, simulated, port: channel.port1 },
+      finisher = { port: channel.port2, base },
+      transfer = [channel.port1],
+      finisherTransfer = [channel.port2];
+    if (hosted) {
+      const territory = new Worker(new URL("./territory-worker.js", import.meta.url), { type: "module" }),
+        deflate = new Worker(new URL("./deflate-worker.js", import.meta.url), { type: "module" }),
+        work = new MessageChannel(),
+        states = new MessageChannel(),
+        frames = new MessageChannel();
+      this.workers.push(territory, deflate);
+      territory.postMessage({ engine: work.port2, states: states.port1, base }, [work.port2, states.port1]);
+      deflate.postMessage({ port: frames.port2, base }, [frames.port2]);
+      engine = { ...engine, territory: work.port1 };
+      transfer = [...transfer, work.port1];
+      finisher = { ...finisher, states: states.port2, deflate: frames.port1 };
+      finisherTransfer = [...finisherTransfer, states.port2, frames.port1];
+    }
+    for (const worker of this.workers)
+      worker.onerror = (event) => this.receive({ kind: "done", error: event.message || "The replay engine stopped." });
+    this.finisher.postMessage(finisher, finisherTransfer);
+    this.worker.postMessage(engine, transfer);
   }
   async download() {
     const response = await fetch(this.path);
@@ -126,7 +158,7 @@ class Replay {
     if (this.complete) return;
     this.complete = true;
     this.error = error || null;
-    this.worker?.terminate();
+    for (const worker of this.workers ?? []) worker.terminate();
     this.ready();
   }
   close() {

@@ -4,16 +4,38 @@
 import { RecordReader, jsonChunk } from "./frames.js";
 import { engineFile, loadEngine } from "./wasm-engine.js";
 
+// With a port from the page, everything goes through the chunk worker
+// (chunk-worker.js), which finishes raw chunks and passes the records on in
+// order; this worker then only simulates. With a second port, the territory is
+// kept in a third worker (territory-worker.js), which this one waits for when
+// paying asks it for groups.
+let send = (message, transfer) => postMessage(message, transfer);
 const post = {
-  static: (record) => postMessage({ kind: "static", record }),
-  chunk: (payload) => postMessage({ kind: "chunk", payload }, [payload.buffer]),
+  static: (record) => send({ kind: "static", record }),
+  chunk: (payload) => send({ kind: "chunk", payload }, [payload.buffer]),
 };
+const rawPost = { ...post, chunk: (payload) => send({ kind: "chunk", payload, raw: true }, [payload.buffer]) };
+const hostedPost = { ...post, chunk: (payload) => send({ kind: "chunk", payload, hosted: true }, [payload.buffer]) };
 
-async function open(bytes, base, write) {
+/** The territory worker, reached through `port` (`loadEngine`'s `territory`). */
+function territoryAt(port) {
+  let answered = null;
+  port.onmessage = ({ data }) => answered?.(new Uint8Array(data));
+  return {
+    send: (bytes) => port.postMessage(bytes.buffer, [bytes.buffer]),
+    ask: (bytes) =>
+      new Promise((resolve) => {
+        answered = resolve;
+        port.postMessage(bytes.buffer, [bytes.buffer]);
+      }),
+  };
+}
+
+async function open(bytes, base, write, territory = null) {
   // Revalidated: the address is the same for every release of the engine.
   const wasm = await fetch(`${base}engine/${await engineFile(bytes)}`, { cache: "no-cache" });
   if (!wasm.ok) throw new Error("The replay engine could not be loaded.");
-  const engine = await loadEngine(await wasm.arrayBuffer(), write);
+  const engine = await loadEngine(await wasm.arrayBuffer(), write, territory);
   // Official maps are hosted beside the page and fetched only when a replay names one.
   for (let missing, last; (missing = engine.open(bytes)) !== null; last = missing) {
     const name = missing.toLowerCase();
@@ -32,10 +54,18 @@ async function open(bytes, base, write) {
   return engine;
 }
 
-async function simulate(bytes, base) {
-  const reader = new RecordReader(post);
-  const engine = await open(bytes, base, (bytes) => reader.push(bytes));
-  engine.run();
+async function simulate(bytes, base, split, territoryPort) {
+  let reader = null;
+  const engine = await open(bytes, base, (bytes) => reader.push(bytes), territoryPort ? territoryAt(territoryPort) : null);
+  if (engine.hosted) {
+    reader = new RecordReader(hostedPost);
+    await engine.runHosted();
+  } else {
+    const raw = split && engine.rawChunks;
+    reader = new RecordReader(raw ? rawPost : post);
+    if (raw) engine.runRaw();
+    else engine.run();
+  }
   reader.finish();
 }
 
@@ -118,10 +148,11 @@ self.addEventListener("message", async ({ data }) => {
       postMessage({ kind: "troops", strength: await troops(new Uint8Array(await data.file.arrayBuffer()), data.base) });
       return;
     }
+    if (data.port) send = (message, transfer) => data.port.postMessage(message, transfer);
     if (data.simulated) await read(data.file);
-    else await simulate(new Uint8Array(await data.file.arrayBuffer()), data.base);
-    postMessage({ kind: "done" });
+    else await simulate(new Uint8Array(await data.file.arrayBuffer()), data.base, Boolean(data.port), data.territory);
+    send({ kind: "done" });
   } catch (error) {
-    postMessage({ kind: "done", error: String(error?.message ?? error) });
+    send({ kind: "done", error: String(error?.message ?? error) });
   }
 });

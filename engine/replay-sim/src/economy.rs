@@ -4,6 +4,9 @@ use crate::replay::{Production, Replay, Unit, UnitType};
 use crate::sim::Random;
 use crate::territory::Territory;
 
+/// The lowest production rate the game produces at; a rate of 0 counts as this.
+const MIN_PRODUCTION_RATE: f64 = 0.01;
+
 pub struct Economy {
     pub funds: Vec<f64>,
     pub production_rates: Vec<f64>,
@@ -108,7 +111,11 @@ impl Economy {
             for group in self.city_groups[side].clone() {
                 let kind = self.production_types[side];
                 let price = if kind == UnitType::Infantry { 200.0 } else { 400.0 };
-                if !(self.funds[side] > python_round(price / self.production_rates[side], 3)) {
+                // A side that sets its rate to 0 still produces once its funds pass the
+                // price at the lowest rate (1.5.1 core: a paused side with 118,404 funds
+                // rolls a city and builds; orders then name those units).
+                let rate = self.production_rates[side].max(MIN_PRODUCTION_RATE);
+                if !(self.funds[side] > python_round(price / rate, 3)) {
                     continue;
                 }
                 let candidates: Vec<i32> = group.iter().copied().filter(|city| self.industrial_zones[side].contains(city)).collect();
@@ -147,8 +154,14 @@ impl Economy {
     }
 
     pub fn pay(&mut self, replay: &mut Replay, territory: &mut Territory) {
+        let groups = territory.grid_groups(&replay.units, &replay.map.cities);
+        self.pay_groups(replay, territory, groups);
+    }
+
+    /// `pay` with the territory's groups of units and cities (`Territory::grid_groups`)
+    /// worked out already.
+    pub fn pay_groups(&mut self, replay: &mut Replay, territory: &Territory, (dots, cities): (Vec<Vec<Vec<usize>>>, Vec<Vec<Vec<i32>>>)) {
         self.has_paid = true;
-        let (dots, cities) = territory.grid_groups(&replay.units, &replay.map.cities);
         self.dot_groups = dots;
         self.city_groups = cities;
         let sides = replay.side_count();

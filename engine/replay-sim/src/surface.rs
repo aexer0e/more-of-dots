@@ -84,6 +84,9 @@ pub struct MapSurface {
     pub height: usize,
     pub pixels: Vec<u8>,
     terrain: Option<Vec<u8>>,
+    /// Per pixel, whether a mountain lies at one of the movement edge offsets
+    /// (`mountain_at_edge`); made on first use, None when the map has no mountain.
+    mountain_edges: std::sync::OnceLock<Option<Vec<bool>>>,
 }
 
 /// Where map files are found: the installed game, the player's replay folders
@@ -357,7 +360,7 @@ impl MapSurface {
             }
             std::mem::swap(&mut prior, &mut current);
         }
-        Some(MapSurface { width, height, pixels: scan, terrain: None })
+        Some(MapSurface { width, height, pixels: scan, terrain: None, mountain_edges: Default::default() })
     }
 
     /// The native surface is scaled before lookup. Quantize world coordinates
@@ -417,7 +420,7 @@ impl MapSurface {
                 raster[i * 3..i * 3 + 3].copy_from_slice(&[100, 60, 10]);
             }
         }
-        Ok(MapSurface { width, height, pixels: raster, terrain: Some(ids) })
+        Ok(MapSurface { width, height, pixels: raster, terrain: Some(ids), mountain_edges: Default::default() })
     }
 
     pub fn terrain_ids(&self) -> Option<&[u8]> {
@@ -431,6 +434,39 @@ impl MapSurface {
         match &self.terrain {
             Some(ids) => Terrain::from_id(ids[y * self.width + x]),
             None => Terrain::Plains,
+        }
+    }
+
+    /// Whether `at(p + offset)` is a mountain for one of `offsets`, for a point with
+    /// whole coordinates. Within the map this is looked up in a table made once with
+    /// `at` itself (the offsets are always the same); elsewhere it is worked out.
+    pub fn mountain_at_edge(&self, p: Vec2, offsets: &[Vec2; 8]) -> bool {
+        let direct = || offsets.iter().any(|&offset| self.at(p + offset) == Terrain::Mountain);
+        let table = self.mountain_edges.get_or_init(|| {
+            let ids = self.terrain.as_ref()?;
+            if !ids.iter().any(|&id| Terrain::from_id(id) == Terrain::Mountain) {
+                return None;
+            }
+            // `at` floors and clamps; a whole point plus a whole offset needs only the clamp.
+            let (w, h) = (self.width as i64, self.height as i64);
+            let mountain: Vec<bool> = ids.iter().map(|&id| Terrain::from_id(id) == Terrain::Mountain).collect();
+            let steps: Vec<(i64, i64)> = offsets.iter().map(|o| (o.x as i64, o.y as i64)).collect();
+            let mut table = vec![false; self.width * self.height];
+            for y in 0..h {
+                for x in 0..w {
+                    table[(y * w + x) as usize] = steps.iter().any(|&(ox, oy)| mountain[((y + oy).clamp(0, h - 1) * w + (x + ox).clamp(0, w - 1)) as usize]);
+                }
+            }
+            Some(table)
+        });
+        let Some(table) = table else {
+            // No mountain anywhere: `at` never answers mountain.
+            return false;
+        };
+        if p.x >= 0.0 && p.y >= 0.0 && p.x < self.width as f64 && p.y < self.height as f64 && p.x == p.x.trunc() && p.y == p.y.trunc() {
+            table[p.y as usize * self.width + p.x as usize]
+        } else {
+            direct()
         }
     }
 

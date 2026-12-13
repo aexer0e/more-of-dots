@@ -2,7 +2,7 @@
 
 use crate::economy::Economy;
 use crate::geom::{trunc_i32, Vec2};
-use crate::grid::{Grid, CELL, HEAL_CELL};
+use crate::grid::{PointGrid, HEAL_CELL};
 use crate::movement;
 use crate::num::python_round;
 use crate::replay::{Order, Replay, Unit, UnitType};
@@ -59,6 +59,8 @@ pub struct Death {
 pub struct RunOptions {
     pub max_frame: Option<i32>,
     pub sample_every: i32,
+    /// Frames before this one are not written, apart from frame 0.
+    pub sample_from: i32,
     pub no_combat: bool,
     pub render_state: bool,
 }
@@ -66,6 +68,11 @@ pub struct RunOptions {
 pub struct Simulator {
     pub replay: Replay,
     pub territory: Territory,
+    territory_cells: Vec<(usize, crate::territory::Cell)>,
+    /// When set, the territory is updated on another thread from the units' cells;
+    /// `territory` then holds only what paying and producing read (the influencing
+    /// units and, after each payment, the city colors).
+    pub remote: Option<Box<dyn crate::territory::RemoteTerritory>>,
     pub economy: Economy,
     pub rng: Rng,
     pub strength: Vec<i32>,
@@ -73,6 +80,7 @@ pub struct Simulator {
     pub casualties: Vec<i32>,
     pub deaths: Vec<Death>,
     recorded_deaths: Vec<bool>,
+    deaths_seen: bool,
     visual_random: VisualRandom,
     pub render_state: bool,
     /// Sound cues for the latest tick: units in combat, and the sides that produced
@@ -84,10 +92,8 @@ pub struct Simulator {
     pub deferred_order_count: i32,
     scratch: movement::Scratch,
     damage: Vec<f64>,
-    grid: Grid,
-    heal_grid: Grid,
+    heal_grid: PointGrid,
     living: Vec<usize>,
-    near: Vec<usize>,
 }
 
 impl Simulator {
@@ -99,6 +105,8 @@ impl Simulator {
         Simulator {
             replay,
             territory,
+            territory_cells: Vec::new(),
+            remote: None,
             economy,
             rng: Rng(1),
             strength: vec![0; sides],
@@ -106,6 +114,7 @@ impl Simulator {
             casualties: vec![0; sides],
             deaths: Vec::new(),
             recorded_deaths: Vec::new(),
+            deaths_seen: false,
             visual_random: VisualRandom::new(1729),
             render_state: false,
             fight_count: 0,
@@ -115,11 +124,21 @@ impl Simulator {
             deferred_order_count: 0,
             scratch: movement::Scratch::default(),
             damage: Vec::new(),
-            grid: Grid::new(CELL),
-            heal_grid: Grid::new(HEAL_CELL),
+            heal_grid: PointGrid::new(HEAL_CELL),
             living: Vec::new(),
-            near: Vec::new(),
         }
+    }
+
+    /// The ids of the units alive now, ascending.
+    pub fn alive_ids(&self, out: &mut Vec<usize>) {
+        out.clear();
+        if self.scratch.seen_count() == 0 {
+            out.extend(self.replay.units.iter().filter(|u| u.alive()).map(|u| u.id));
+            return;
+        }
+        // Units alive now were alive at the latest step, or were produced since.
+        let units = &self.replay.units;
+        out.extend(self.scratch.living().iter().copied().chain(self.scratch.seen_count()..units.len()).filter(|&i| units[i].alive()));
     }
 
     pub fn pending_order_count(&self) -> usize {
@@ -138,7 +157,7 @@ impl Simulator {
         for tick in 0..max_tick {
             self.tick(tick, options.no_combat);
             let frame = tick + 1;
-            if frame % options.sample_every == 0 || frame == max_tick {
+            if frame >= options.sample_from && (frame % options.sample_every == 0 || frame == max_tick) {
                 frame_ready(self, frame)?;
             }
         }
@@ -199,19 +218,44 @@ impl Simulator {
                 self.economy.set_production(&command, &mut self.rng);
             }
         }
-        let mut influence_units = vec![false; self.replay.units.len()];
-        for unit in &self.replay.units {
-            if unit.active {
-                influence_units[unit.id] = true;
-            }
-        }
         movement::step(&mut self.replay, &speed_for, &mut self.rng, &mut self.scratch);
+        // The units active as the tick began are the ones movement found alive.
+        // The previous update's list, reused.
+        let mut influence_units = std::mem::take(&mut self.territory.influence_units);
+        influence_units.clear();
+        influence_units.resize(self.replay.units.len(), false);
+        for &id in self.scratch.living() {
+            influence_units[id] = true;
+        }
         if !no_combat {
             self.combat();
         }
-        self.territory.update(influence_units, &self.replay.units, &self.replay.map.cities);
+        match self.remote.as_mut() {
+            None => {
+                // The influencing units are the living ones, so only they are visited.
+                let mut cells = std::mem::take(&mut self.territory_cells);
+                crate::territory::living_cells(self.scratch.living(), &self.replay.units, &mut cells);
+                self.territory.update_cells(influence_units, cells, &self.replay.map.cities);
+                self.territory_cells = self.territory.take_spare_cells();
+            }
+            Some(remote) => {
+                let mut cells = Vec::new();
+                crate::territory::living_cells(self.scratch.living(), &self.replay.units, &mut cells);
+                remote.update(crate::territory::TerritoryWork::Update { tick, influence_units: influence_units.clone(), cells });
+                self.territory.influence_units = influence_units;
+            }
+        }
         if tick % 30 == 1 {
-            self.economy.pay(&mut self.replay, &mut self.territory);
+            match self.remote.as_mut() {
+                None => self.economy.pay(&mut self.replay, &mut self.territory),
+                Some(remote) => {
+                    let influence = &self.territory.influence_units;
+                    let units = self.replay.units.iter().filter(|u| influence.get(u.id).copied().unwrap_or(false)).map(|u| (u.id, u.owner, u.position)).collect();
+                    let (groups, city_colors) = remote.groups(units);
+                    self.territory.city_colors = city_colors;
+                    self.economy.pay_groups(&mut self.replay, &self.territory, groups);
+                }
+            }
             let before = self.replay.units.len();
             self.economy.produce(&mut self.replay, &self.territory, &mut self.rng);
             for unit in &self.replay.units[before..] {
@@ -227,10 +271,18 @@ impl Simulator {
             self.strength = next_strength;
         }
         self.record_deaths(tick);
-        self.fight_count = self.replay.units.iter().filter(|u| u.active && u.fighting).count() as i32;
+        // Every unit active now was alive as the tick began, or was produced in it.
+        let living = self.scratch.living();
+        let units = &mut self.replay.units;
+        self.fight_count = living.iter().filter(|&&i| units[i].active && units[i].fighting).count() as i32;
         if self.render_state {
+            let produced = self.scratch.seen_count()..units.len();
             for pass in 0..2 {
-                for unit in self.replay.units.iter_mut().filter(|u| u.active) {
+                for i in living.iter().copied().chain(produced.clone()) {
+                    let unit = &mut units[i];
+                    if !unit.active {
+                        continue;
+                    }
                     unit.visual_direction = (unit.visual_direction + unit.facing * 0.2).normalize();
                     let vibration = if unit.fighting { self.visual_random.vibration() as f64 / 1.5 } else { 0.0 };
                     if pass == 0 {
@@ -246,7 +298,15 @@ impl Simulator {
 
     fn record_deaths(&mut self, tick: i32) {
         self.recorded_deaths.resize(self.replay.units.len(), false);
-        for unit in self.replay.units.iter().rev() {
+        // Only units alive as the tick began can have died since; the first tick
+        // looks at every unit.
+        let first = !self.deaths_seen;
+        self.deaths_seen = true;
+        let living = self.scratch.living();
+        let count = if first { self.replay.units.len() } else { living.len() };
+        for k in (0..count).rev() {
+            let id = if first { k } else { living[k] };
+            let unit = &self.replay.units[id];
             if unit.destroyed && !self.recorded_deaths[unit.id] {
                 self.recorded_deaths[unit.id] = true;
                 self.deaths.push(Death { frame: tick, position: unit.position, color: unit.owner, kind: unit.kind, ship: unit.ship });
@@ -291,28 +351,38 @@ impl Simulator {
         let replay = &mut self.replay;
         let count = replay.units.len();
         let damage = &mut self.damage;
-        damage.clear();
-        damage.resize(count, 0.0);
+        // Damage is only read for living units; a unit that died never lives again.
+        if damage.len() < count {
+            damage.resize(count, 0.0);
+        }
+        for &i in self.scratch.living() {
+            damage[i] = 0.0;
+        }
         let full_precision = replay.full_precision_positions();
         let experimental = replay.experimental();
         let surface = &replay.map.surface;
         let units = &mut replay.units;
-        let (grid, heal_grid, near, living) = (&mut self.grid, &mut self.heal_grid, &mut self.near, &mut self.living);
+        let (heal_grid, living) = (&mut self.heal_grid, &mut self.living);
+        // Movement left every living unit in this grid at its contact position.
+        let grid = self.scratch.contact_grid();
+        // Movement kills no unit, so the units it found alive are alive now.
         living.clear();
-        living.extend(units.iter().filter(|u| u.alive()).map(|u| u.id));
-        grid.build(replay.map.width, replay.map.height, living, |id| units[id].contact_position);
-        heal_grid.build(replay.map.width, replay.map.height, living, |id| units[id].contact_position);
+        living.extend_from_slice(self.scratch.living());
+        heal_grid.build(replay.map.width, replay.map.height, living, |id| (units[id].contact_position, units[id].owner));
         // Native target selection retains an in-range living target. Replacement
         // uses the first enemy by global ID, not the closest enemy.
-        for i in 0..count {
-            if !units[i].alive() {
+        for &i in living.iter() {
+            let (owner, contact) = (units[i].owner, units[i].contact_position);
+            let mut first = u32::MAX;
+            grid.for_near(contact.x, contact.y, 1, |q| {
+                if q.side != owner as u32 && q.id < first && (Vec2::new(q.x, q.y) - contact).length_squared() <= CONTACT * CONTACT {
+                    first = q.id;
+                }
+            });
+            if first == u32::MAX {
                 continue;
             }
-            let (owner, contact) = (units[i].owner, units[i].contact_position);
-            grid.near_unordered(contact, 1, near);
-            let Some(first_enemy) = near.iter().copied().filter(|&j| units[j].owner != owner && (units[j].contact_position - contact).length_squared() <= CONTACT * CONTACT).min() else {
-                continue;
-            };
+            let first_enemy = first as usize;
             let mut target = units[i].target_id;
             if target < 0
                 || target as usize >= count
@@ -325,10 +395,8 @@ impl Simulator {
             units[i].fighting = true;
         }
         // Morale is updated before outgoing damage is calculated.
-        for unit in units.iter_mut() {
-            if !unit.alive() {
-                continue;
-            }
+        for &i in living.iter() {
+            let unit = &mut units[i];
             let drop = if unit.had_objective { 0.15 } else { 0.1 };
             if unit.fighting && unit.morale > drop {
                 unit.morale -= drop;
@@ -336,7 +404,7 @@ impl Simulator {
                 unit.morale += 0.04;
             }
         }
-        for i in 0..count {
+        for &i in living.iter() {
             let attacker = &units[i];
             let target = attacker.target_id;
             if !attacker.alive() || !attacker.fighting || target < 0 {
@@ -348,11 +416,8 @@ impl Simulator {
             damage[target as usize] += (terrain_damage * condition) * multiplier;
         }
         // Healing checks the units alive before this tick's damage, all in the grid.
-        for i in 0..count {
+        for &i in living.iter() {
             let unit = &mut units[i];
-            if !unit.active {
-                continue;
-            }
             let terrain = surface.at(unit.simulation_position);
             unit.in_city = terrain == Terrain::City;
             unit.terrain = terrain.name();
@@ -360,8 +425,10 @@ impl Simulator {
                 damage[i] = 0.0;
             }
             let (owner, contact) = (unit.owner, unit.contact_position);
-            heal_grid.near_unordered(contact, 1, near);
-            let heal_blocked = near.iter().any(|&j| j != i && units[j].owner != owner && (units[j].contact_position - contact).length_squared() <= 100.0 * 100.0);
+            // An enemy within 100 only matters to a land unit that can heal.
+            let can_heal = !unit.ship && unit.health < unit.max_health;
+            let heal_blocked = can_heal
+                && heal_grid.any_near(contact.x, contact.y, 1, |q| q.id as usize != i && q.side != owner as u32 && (Vec2::new(q.x, q.y) - contact).length_squared() <= 100.0 * 100.0);
             let unit = &mut units[i];
             let mut heal = if !unit.ship && unit.health < unit.max_health && !heal_blocked {
                 if terrain == Terrain::City {

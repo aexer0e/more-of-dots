@@ -13,6 +13,8 @@ struct Options {
     output: Option<String>,
     max_frame: Option<i32>,
     sample_every: i32,
+    sample_from: i32,
+    hashes: bool,
     no_combat: bool,
     help: bool,
     export_terrain: Option<String>,
@@ -42,6 +44,7 @@ Usage:
 Options:
   --max-frame N       stop after frame N (development/parity probes)
   --sample-every N    write every Nth state frame (default: 1)
+  --sample-from N     write no state frames before frame N, apart from frame 0
   --no-combat         disable combat while debugging movement
   --format F          jsonl (default); binary: compact playback chunks with
                       render state (docs/replay-frames.md); troops: each side's
@@ -71,6 +74,8 @@ impl Options {
             output: None,
             max_frame: None,
             sample_every: 1,
+            sample_from: 0,
+            hashes: false,
             no_combat: false,
             help: false,
             export_terrain: None,
@@ -102,6 +107,7 @@ impl Options {
                 "-o" | "--output" => o.output = Some(next()?),
                 "--max-frame" => o.max_frame = Some(parse_number(&next()?)?),
                 "--sample-every" => o.sample_every = parse_number(&next()?)?,
+                "--sample-from" => o.sample_from = parse_number(&next()?)?,
                 "--no-combat" => o.no_combat = true,
                 "--recovered-movement" => {}
                 "--export-terrain" => o.export_terrain = Some(next()?),
@@ -110,11 +116,12 @@ impl Options {
                 "--render-state" => o.render_state = true,
                 "--format" => {
                     let format = next()?;
-                    if !matches!(format.as_str(), "jsonl" | "binary" | "troops") {
+                    if !matches!(format.as_str(), "jsonl" | "binary" | "troops" | "hash") {
                         return Err(format!("Unknown output format: {format}"));
                     }
                     o.binary_frames = format == "binary";
                     o.troops = format == "troops";
+                    o.hashes = format == "hash";
                     // The player draws from render state, so binary frames always carry it.
                     o.render_state |= o.binary_frames;
                 }
@@ -162,7 +169,7 @@ impl Options {
     }
 
     fn run_options(&self) -> RunOptions {
-        RunOptions { max_frame: self.max_frame, sample_every: self.sample_every, no_combat: self.no_combat, render_state: self.render_state }
+        RunOptions { max_frame: self.max_frame, sample_every: self.sample_every, sample_from: self.sample_from, no_combat: self.no_combat, render_state: self.render_state }
     }
 }
 
@@ -199,7 +206,9 @@ fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
 }
 
 fn write_output(options: &Options, simulator: &mut Simulator, run_options: &RunOptions, labels: &output::LabelRenderer, out: &mut dyn Write) -> std::io::Result<u64> {
-    if options.troops {
+    if options.hashes {
+        output::write_hashes(simulator, run_options, out)
+    } else if options.troops {
         // Troop counts change once a second, so finer samples add nothing.
         output::write_troops(simulator, &RunOptions { sample_every: 30, ..*run_options }, out)
     } else if options.binary_frames {

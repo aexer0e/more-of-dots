@@ -191,3 +191,20 @@ Timings on the development machine, idle:
 | `e773a2509794`, 3,001 raw 1080p video frames, four render threads | 3,001 | 233 frames/s | 256 frames/s |
 
 Video export is limited by drawing and encoding, so it is about as fast as before. The staged engine is a 2.3 MB executable instead of a self-contained .NET publication.
+
+## Paused production and a faster engine, 12 December 2026
+
+A side that sets its production rate to 0 still produces: the 1.5.1 core treats a rate of 0 as its lowest rate, 0.01, so a tank costs 40,000 and a paused side with more funds rolls a city and builds. The engine does the same (`MIN_PRODUCTION_RATE` in `economy.rs`, in both engines). On the 9-side free-for-all that showed it, the engine had parted from the core at frame 104,585, after 13 orders for units it never made; it now matches the core every 25 frames to its end (128,953). A sweep put the rate between 0.008 and 0.0101; 82 other replays with rate-0 commands play the same either way.
+
+The engine was then made faster without changing what it simulates. Every step was checked against the previous build: a full-precision digest of every unit, the economy, the random state and the territory every 50 frames for 36 replays across versions and modes, the playback chunks of 9 replays byte for byte, and both free-for-alls in full. Labels are now placed every second rather than every third of a second, which is the only change to the frames. The main changes:
+
+- Movement, combat and healing go through the living units only, with grids sorted by cell and id that combat reuses from movement.
+- The territory sums again only the cells that changed units and cities reach, and decides owners only there; outlines are made again only for the columns that changed.
+- Labels use the cell counts of each side for its box, and the economy's groups test points against polygons filed by bands of rows.
+- The economy's groups keep each side's polygon index and nesting until its outline changes, and `python_hypot` settles its rounding in double-double arithmetic, falling back to exact integers only near a tie.
+- The desktop engine runs the territory, the outlines and labels, and compression on their own threads. The browser does the same with four workers: the engine, the territory, the outlines and labels, and compression ([replay frame chunks](replay-frames.md#how-the-engine-writes-them)). Browsers without WebAssembly JS Promise Integration use two.
+
+| 90-minute 10-player free-for-all, 162,213 frames | Before | After |
+| --- | --- | --- |
+| Desktop engine, all chunks | 82.6 s | 16.5 s |
+| Hosted player in Chrome, all chunks | 124 s (under Node) | 18.5 to 19.4 s |

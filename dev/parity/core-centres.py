@@ -1,7 +1,7 @@
 """Compares the engine's label positions (Territory::update_centres) with the
 installed core's territory_centres, and the territory grids they come from. The
-engine places labels every CENTRE_EVERY frames (territory.rs) where the game places
-them on every change, so a few frames after each move differ by design.
+engine places labels every CENTRE_EVERY updates (territory.rs, a second) where the
+game places them on every change, so the frames after each move differ by design.
 
 usage: python -I dev/parity/core-centres.py <replay.rep> [--frames N]
 """

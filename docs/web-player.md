@@ -10,11 +10,14 @@ All code lives in this repository. The site repository holds a deploy workflow, 
 
 | Path | Role |
 |---|---|
-| `engine/replay-sim-web` | Compiles the `engine/replay-sim` library for `wasm32-unknown-unknown`, without its renderer, text and video export, and exports `open`, `add_map` and `run` |
+| `engine/replay-sim-web` | Compiles the `engine/replay-sim` library for `wasm32-unknown-unknown`, without its renderer, text and video export, and exports `open`, `add_map`, `run`, `finish` and the territory and chunk workers' entry points |
 | `src/player/wasm-engine.js` | Loads the WebAssembly module and wraps its exports for the page and for Node |
 | `src/player/host.js` | Chooses the backend: Tauri commands on the desktop, `web-host.js` in a browser |
 | `src/player/web-host.js` | Answers `open_replay`, `replay_progress` and `replay_chunk` in the browser and keeps the engine's chunks in memory |
 | `src/player/web-engine.js` | Worker that runs the WebAssembly engine and posts its chunks |
+| `src/player/territory-worker.js` | Worker that keeps the territory for the engine worker and answers it when paying asks for groups |
+| `src/player/chunk-worker.js` | Worker that finishes the engine worker's chunks (outlines, labels, deflating) and passes them to the page in order |
+| `src/player/deflate-worker.js` | Worker that deflates the frames the chunk worker finishes |
 | `site.html`, `vite.site.config.ts` | The site's page and its Vite build |
 | `src/site/main.js` | The site's pages around the player: home, tournament brackets and replays, and the routes that link to them |
 | `src/site/library.js` | Replays a visitor adds, kept in the browser's IndexedDB |
@@ -30,7 +33,7 @@ The browser build leaves out the `render` feature of `engine/replay-sim`: the re
 
 ## How the browser backend differs
 
-- **Simulation** runs in a worker. It is one long synchronous call, so opening another replay terminates the worker and starts a new one.
+- **Simulation** runs in a worker. It is one long synchronous call, so opening another replay terminates the worker and starts a new one. Other workers keep the territory, finish the chunks and deflate them meanwhile ([how the engine writes them](replay-frames.md#how-the-engine-writes-them)).
 - **Frames** arrive as compressed chunks, the same stream the desktop player reads from the engine's standard output ([replay frame chunks](replay-frames.md)). The page keeps them as they are and the render worker decompresses one chunk at a time.
 - **Official maps** are published under `maps/` and fetched only when a replay names one. Replays with an embedded map need nothing. The engine bundles 105 of them; the site repository adds the rest of the game's maps with `--maps`, laid out as in the game folder. `maps/index.json` lists every published map, so a replay card can show the map a replay names: by its image path, or by number in the Fahero, Zolamare and Eronion sets, as More of Dots looks them up in the game.
 - **Player names** are drawn on a canvas by `web-host.js`, because the desktop engine renders them itself. They can differ by a pixel from the desktop labels.

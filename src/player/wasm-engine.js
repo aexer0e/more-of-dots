@@ -21,11 +21,31 @@ export async function engineFile(replay) {
   }
 }
 
-export async function loadEngine(wasm, write) {
-  let exports;
+/** Whether the browser can suspend the engine while it waits for another worker
+ * (WebAssembly JS Promise Integration), which keeping the territory in a worker of
+ * its own needs (`runHosted`). */
+export const canHost = typeof WebAssembly.Suspending === "function" && typeof WebAssembly.promising === "function";
+
+/** `territory`, for an engine that keeps its territory in another worker
+ * (`runHosted`): `send(bytes)` passes on a batch of work, and `ask(bytes)` passes
+ * on a batch that asks for groups and resolves to the answer's bytes. */
+export async function loadEngine(wasm, write, territory = null) {
+  let exports, answer;
   const view = (ptr, len) => new Uint8Array(exports.memory.buffer, ptr, len);
+  const unhosted = () => {
+    throw new Error("This engine keeps its territory here.");
+  };
+  const ask = async (ptr, len) => {
+    answer = await territory.ask(view(ptr, len).slice());
+    return answer.length;
+  };
   const { instance } = await WebAssembly.instantiate(wasm, {
-    env: { write: (ptr, len) => write(view(ptr, len).slice()) },
+    env: {
+      write: (ptr, len) => write(view(ptr, len).slice()),
+      territory_send: (ptr, len) => (territory ? territory.send(view(ptr, len).slice()) : unhosted()),
+      territory_ask: territory && canHost ? new WebAssembly.Suspending(ask) : unhosted,
+      territory_answer: (ptr) => view(ptr, answer.length).set(answer),
+    },
   });
   exports = instance.exports;
   // Copies bytes into the module, which takes ownership of them.
@@ -46,6 +66,11 @@ export async function loadEngine(wasm, write) {
       throw error;
     }
   };
+  // A chunk finished (0) or waiting for territory states (3).
+  const finished = (code) => {
+    if (code === 2) throw new Error(message());
+    return code === 0;
+  };
   return {
     /** Whether this build of the module has live play (an older cached copy may not). */
     live: typeof exports.live_start === "function",
@@ -64,6 +89,61 @@ export async function loadEngine(wasm, write) {
     /** Simulates the opened replay; `jsonl` writes the desktop engine's JSONL instead of chunks. */
     run(jsonl = false) {
       if (call(() => exports.run(jsonl ? 1 : 0)) !== 0) throw new Error(message());
+    },
+    /** Whether this build can leave the outlines and deflating of chunk frames to
+     * a second worker (`runRaw`, then `finish` there). */
+    rawChunks: typeof exports.finish === "function",
+    /** Simulates the opened replay, writing chunks for a second worker to finish. */
+    runRaw() {
+      if (call(() => exports.run(3)) !== 0) throw new Error(message());
+    },
+    /** Finishes a chunk body written by `runRaw` (chunks in order): its deflated
+     * frames go to `write`. */
+    finish(bytes) {
+      if (call(() => exports.finish(...pass(bytes))) !== 0) throw new Error(message());
+    },
+    /** Whether this build can keep its territory in a third worker (`runHosted`),
+     * when it was loaded with `territory` in a browser that can suspend it. */
+    hosted: Boolean(territory) && canHost && typeof exports.territory_feed === "function",
+    /** Simulates the opened replay with its territory in another worker: writes
+     * chunks for the chunk worker, whose territory states come from there. */
+    async runHosted() {
+      let code;
+      try {
+        code = await WebAssembly.promising(exports.run)(4);
+      } catch (error) {
+        if (error instanceof WebAssembly.RuntimeError) throw new Error(message() || String(error.message));
+        throw error;
+      }
+      if (code !== 0) throw new Error(message());
+    },
+    /** In the territory worker: applies a batch from `runHosted`, writing a territory
+     * state for each update. Returns the answer when the batch asks for groups. */
+    territoryFeed(bytes) {
+      const code = call(() => exports.territory_feed(...pass(bytes)));
+      if (code === 2) throw new Error(message());
+      return code === 1 ? view(exports.answer_ptr(), exports.answer_len()).slice() : null;
+    },
+    /** In the chunk worker: adds the territory worker's states. */
+    addStates(bytes) {
+      if (call(() => exports.add_states(...pass(bytes))) !== 0) throw new Error(message());
+    },
+    /** Finishes a chunk body written by `runHosted`: true once its frames went to
+     * `write`, false while it waits for territory states (then `resume`). */
+    begin(bytes) {
+      return finished(call(() => exports.begin(...pass(bytes))));
+    },
+    /** Goes on with the chunk `begin` left waiting. */
+    resume() {
+      return finished(call(() => exports.resume()));
+    },
+    /** Leaves chunk frames as they are, for `deflate` in another worker. */
+    deflateElsewhere() {
+      exports.deflate_elsewhere();
+    },
+    /** Deflates a chunk's frames; they go to `write`. */
+    deflate(bytes) {
+      if (call(() => exports.deflate(...pass(bytes))) !== 0) throw new Error(message());
     },
     /** Simulates the opened replay, writing only each side's troops as one JSON line. */
     troops() {

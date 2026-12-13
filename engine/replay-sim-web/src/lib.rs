@@ -18,11 +18,26 @@ mod live;
 extern "C" {
     /// Receives each piece of output as it is written.
     fn write(ptr: *const u8, len: usize);
+    /// Sends a batch of work to the territory worker (`run(4)`).
+    fn territory_send(ptr: *const u8, len: usize);
+    /// Sends a batch that asks the territory worker for groups and waits for the
+    /// answer: the page suspends the module meanwhile. Returns the answer's length.
+    fn territory_ask(ptr: *const u8, len: usize) -> usize;
+    /// Copies the answer `territory_ask` waited for to `ptr`.
+    fn territory_answer(ptr: *mut u8);
 }
 
 /// Native builds of this crate only exist for workspace checks; output goes nowhere.
 #[cfg(not(target_arch = "wasm32"))]
 unsafe fn write(_ptr: *const u8, _len: usize) {}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn territory_send(_ptr: *const u8, _len: usize) {}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn territory_ask(_ptr: *const u8, _len: usize) -> usize {
+    0
+}
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn territory_answer(_ptr: *mut u8) {}
 
 struct State {
     files: MapFiles,
@@ -126,6 +141,155 @@ pub unsafe extern "C" fn open(data_ptr: *mut u8, data_len: usize) -> i32 {
     })
 }
 
+thread_local! {
+    static SPLIT: RefCell<output::Split> = RefCell::new(output::Split::default());
+    static HOST: RefCell<(output::TerritoryHost, Vec<u8>)> = RefCell::new(Default::default());
+}
+
+/// Applies a batch of territory work sent by `run(4)`, in the territory worker,
+/// writing a territory state for each update (for `add_states`). Returns 1 when
+/// the batch asks for groups, with the answer at `answer_ptr`, else 0; 2 with an
+/// error in the message.
+///
+/// # Safety
+/// The buffer comes from `alloc` with this length; the module takes it.
+#[no_mangle]
+pub unsafe extern "C" fn territory_feed(data_ptr: *mut u8, data_len: usize) -> i32 {
+    install_panic_message();
+    let data = take(data_ptr, data_len);
+    HOST.with(|host| {
+        let (host, answer) = &mut *host.borrow_mut();
+        let mut states = Vec::new();
+        match host.feed(&data, &mut states) {
+            Ok(asked) => {
+                if !states.is_empty() {
+                    std::io::Write::write_all(&mut Host, &states).ok();
+                }
+                let code = asked.is_some() as i32;
+                *answer = asked.unwrap_or_default();
+                code
+            }
+            Err(error) => {
+                set_message(&error.to_string());
+                2
+            }
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn answer_ptr() -> *const u8 {
+    HOST.with(|host| host.borrow().1.as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn answer_len() -> usize {
+    HOST.with(|host| host.borrow().1.len())
+}
+
+/// Adds the territory worker's states for the chunks `begin` finishes. Returns 0,
+/// or 2 with an error in the message.
+///
+/// # Safety
+/// The buffer comes from `alloc` with this length; the module takes it.
+#[no_mangle]
+pub unsafe extern "C" fn add_states(data_ptr: *mut u8, data_len: usize) -> i32 {
+    install_panic_message();
+    let data = take(data_ptr, data_len);
+    match SPLIT.with(|split| split.borrow_mut().add_states(&data)) {
+        Ok(()) => 0,
+        Err(error) => {
+            set_message(&error.to_string());
+            2
+        }
+    }
+}
+
+fn finished(result: std::io::Result<Option<Vec<u8>>>) -> i32 {
+    match result {
+        Ok(Some(bytes)) => {
+            std::io::Write::write_all(&mut Host, &bytes).ok();
+            0
+        }
+        Ok(None) => 3,
+        Err(error) => {
+            set_message(&error.to_string());
+            2
+        }
+    }
+}
+
+/// `finish` for a chunk of `run(4)`: returns 3 when the chunk waits for territory
+/// states, to go on with `resume` once more are added.
+///
+/// # Safety
+/// The buffer comes from `alloc` with this length; the module takes it.
+#[no_mangle]
+pub unsafe extern "C" fn begin(data_ptr: *mut u8, data_len: usize) -> i32 {
+    install_panic_message();
+    let data = take(data_ptr, data_len);
+    finished(SPLIT.with(|split| split.borrow_mut().begin(data)))
+}
+
+/// Leaves the frames `begin` and `resume` pass on as they are, for `deflate` in
+/// another worker.
+#[no_mangle]
+pub extern "C" fn deflate_elsewhere() {
+    SPLIT.with(|split| split.borrow_mut().deflate_elsewhere = true);
+}
+
+/// Deflates a chunk's frames left as they are, passing them on. Returns 0, or 2
+/// with an error in the message.
+///
+/// # Safety
+/// The buffer comes from `alloc` with this length; the module takes it.
+#[no_mangle]
+pub unsafe extern "C" fn deflate(data_ptr: *mut u8, data_len: usize) -> i32 {
+    install_panic_message();
+    let data = take(data_ptr, data_len);
+    match output::deflate(&data) {
+        Ok(bytes) => {
+            std::io::Write::write_all(&mut Host, &bytes).ok();
+            0
+        }
+        Err(error) => {
+            set_message(&error.to_string());
+            2
+        }
+    }
+}
+
+/// Goes on with the chunk `begin` left waiting: 0 once it is finished, 3 while it
+/// still waits.
+#[no_mangle]
+pub extern "C" fn resume() -> i32 {
+    install_panic_message();
+    finished(SPLIT.with(|split| split.borrow_mut().resume()))
+}
+
+/// Finishes a chunk written by `run(3)`, in a second worker: takes the body after
+/// the chunk's header and passes the chunk's deflated frames to the page, as
+/// `run(0)` writes them. Chunks are given in order. Returns 0, or 2 with an
+/// error in the message.
+///
+/// # Safety
+/// The buffer comes from `alloc` with this length; the module takes it.
+#[no_mangle]
+pub unsafe extern "C" fn finish(data_ptr: *mut u8, data_len: usize) -> i32 {
+    install_panic_message();
+    let data = take(data_ptr, data_len);
+    match SPLIT.with(|split| split.borrow_mut().finish(&data)) {
+        Ok(bytes) => {
+            std::io::Write::write_all(&mut Host, &bytes).ok();
+            0
+        }
+        Err(error) => {
+            set_message(&error.to_string());
+            2
+        }
+    }
+}
+
 struct Host;
 
 impl std::io::Write for Host {
@@ -146,8 +310,9 @@ fn text_label(label: &str, _side: usize) -> Value {
 
 /// Simulates the opened replay, passing playback chunks (docs/replay-frames.md)
 /// to the page as they are written. Mode 1 writes the desktop engine's JSONL
-/// output for parity checks instead, and mode 2 only each side's troops. Returns
-/// 0, or 2 with an error in the message.
+/// output for parity checks instead, mode 2 only each side's troops, and mode 3
+/// the chunks for a second worker to finish (see `finish`). Returns 0, or 2 with
+/// an error in the message.
 #[no_mangle]
 pub extern "C" fn run(mode: i32) -> i32 {
     let Some(replay) = STATE.with(|state| state.borrow_mut().replay.take()) else {
@@ -155,10 +320,23 @@ pub extern "C" fn run(mode: i32) -> i32 {
         return 2;
     };
     let mut simulator = Simulator::new(replay);
-    let options = RunOptions { max_frame: None, sample_every: 1, no_combat: false, render_state: true };
+    let options = RunOptions { max_frame: None, sample_every: 1, sample_from: 0, no_combat: false, render_state: true };
     let labels: &LabelRenderer = &text_label;
     let result = match mode {
         1 => output::write_jsonl(&mut simulator, &options, labels, &mut Host),
+        3 => output::write_raw_chunks(&mut simulator, &options, labels, &mut Host),
+        4 => {
+            let territory = output::HostedTerritory::new(
+                &simulator,
+                |bytes: &[u8]| unsafe { territory_send(bytes.as_ptr(), bytes.len()) },
+                |bytes: &[u8]| {
+                    let mut answer = vec![0u8; unsafe { territory_ask(bytes.as_ptr(), bytes.len()) }];
+                    unsafe { territory_answer(answer.as_mut_ptr()) };
+                    answer
+                },
+            );
+            output::write_hosted_chunks(&mut simulator, &options, labels, &mut Host, Box::new(territory))
+        }
         2 => output::write_troops(&mut simulator, &RunOptions { sample_every: 30, render_state: false, ..options }, &mut Host),
         _ => output::write_chunks(&mut simulator, &options, labels, &mut Host),
     };

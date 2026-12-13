@@ -270,7 +270,7 @@ fn ten_player_free_for_alls_play_on_the_large_field_by_the_current_rules() {
     assert_eq!((replay.map.width, replay.map.height), (3840, 2160));
     assert!(!replay.approximate_rules(), "1.5.1 plays by the same rules as 1.4.1");
     let mut sim = Simulator::new(replay);
-    sim.run(&RunOptions { max_frame: Some(30), sample_every: 1, no_combat: false, render_state: false }, |_, _| Ok::<(), std::io::Error>(())).unwrap();
+    sim.run(&RunOptions { max_frame: Some(30), sample_every: 1, sample_from: 0, no_combat: false, render_state: false }, |_, _| Ok::<(), std::io::Error>(())).unwrap();
     let centres = sim.territory.centre_points();
     assert_eq!(centres.len(), 10);
     assert!(centres.iter().all(Option::is_some), "Every side starts with a label point");
@@ -851,7 +851,7 @@ fn missing_unit_orders_defer_latest_order_wins_no_invented_unit() {
     root["1"] = json!({"2": [[200, 450], [500, 450]]});
     root["end"] = json!(3);
     let mut sim = Simulator::new(read(&root));
-    let options = RunOptions { max_frame: None, sample_every: 1, no_combat: true, render_state: false };
+    let options = RunOptions { max_frame: None, sample_every: 1, sample_from: 0, no_combat: true, render_state: false };
     sim.run(&options, |sim, frame| {
         if frame == 2 {
             assert!(sim.replay.units.len() == 2 && sim.deferred_order_count == 2, "Orders created units or stopped playback");
@@ -870,7 +870,7 @@ fn troops_output_samples_each_side_once_a_second() {
     let mut sim = Simulator::new(read(&root));
     let sides = sim.replay.side_count();
     let mut bytes = Vec::new();
-    let options = RunOptions { max_frame: None, sample_every: 30, no_combat: false, render_state: false };
+    let options = RunOptions { max_frame: None, sample_every: 30, sample_from: 0, no_combat: false, render_state: false };
     let samples = output::write_troops(&mut sim, &options, &mut bytes).unwrap();
     let record: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(record["frames"], json!(125));
@@ -889,7 +889,7 @@ fn binary_chunks_send_the_first_frame_alone_then_up_to_60_frames_from_a_complete
     root["end"] = json!(125);
     let mut sim = Simulator::new(read(&root));
     let mut bytes = Vec::new();
-    let options = RunOptions { max_frame: None, sample_every: 1, no_combat: false, render_state: true };
+    let options = RunOptions { max_frame: None, sample_every: 1, sample_from: 0, no_combat: false, render_state: true };
     let frames = output::write_chunks(&mut sim, &options, &|text, _| json!({ "text": text }), &mut bytes).unwrap();
     assert_eq!(&bytes[..8], output::FRAME_MAGIC, "Missing chunk stream marker");
     let u32_at = |data: &[u8], at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as usize;
@@ -915,4 +915,131 @@ fn binary_chunks_send_the_first_frame_alone_then_up_to_60_frames_from_a_complete
     }
     assert!(metadata.unwrap().get("rendered_map_surface").is_some(), "Static record lacks the rendered map");
     assert!(frames == 126 && counts == [1, 60, 60, 5], "Unexpected chunks {counts:?}");
+}
+
+/// The chunks of a 1v1 in which both sides march into each other: written with
+/// threads, in turn (as WebAssembly writes them), and split for a second worker
+/// and finished there (as the browser writes them).
+#[test]
+fn chunks_are_the_same_with_threads_in_turn_and_split() {
+    let mut root = fixture();
+    let line = |x: i32| (0..6).map(|i| json!([x, 300 + 60 * i])).collect::<Vec<_>>();
+    root["map"]["infantry"] = json!([line(650), line(950)]);
+    root["end"] = json!(1500);
+    let mut orders = serde_json::Map::new();
+    for i in 0..6 {
+        // An order's first point is where the unit stands.
+        orders.insert(i.to_string(), json!([[650, 300 + 60 * i], [1100, 300 + 60 * i]]));
+        orders.insert((6 + i).to_string(), json!([[950, 300 + 60 * i], [500, 330 + 60 * i]]));
+    }
+    root["10"] = Value::Object(orders);
+    let options = RunOptions { max_frame: None, sample_every: 1, sample_from: 0, no_combat: false, render_state: true };
+    let labels = |text: &str, _side: usize| json!({ "text": text });
+    let write = |how: fn(&mut Simulator, &RunOptions, &output::LabelRenderer, &mut dyn Write) -> std::io::Result<u64>| {
+        let mut sim = Simulator::new(read(&root));
+        let mut bytes = Vec::new();
+        how(&mut sim, &options, &labels, &mut bytes).unwrap();
+        bytes
+    };
+    let threads = write(output::write_chunks);
+    let in_turn = write(output::write_chunks_in_turn);
+    assert!(threads == in_turn, "Chunks written with threads differ from chunks written in turn");
+    // Each split chunk's body, after its header, is finished in order.
+    let raw = write(output::write_raw_chunks);
+    let finished = finish_split(&raw, None);
+    assert!(finished == in_turn, "Split chunks finished elsewhere differ from chunks written in turn");
+    // The territory kept by a host, as another worker does: its states are added
+    // where the chunks are finished, at times their chunks wait for them.
+    let host = std::rc::Rc::new(std::cell::RefCell::new((output::TerritoryHost::default(), Vec::<u8>::new())));
+    let mut sim = Simulator::new(read(&root));
+    let (send_host, ask_host) = (host.clone(), host.clone());
+    let remote = output::HostedTerritory::new(
+        &sim,
+        move |bytes: &[u8]| {
+            let (host, states) = &mut *send_host.borrow_mut();
+            assert!(host.feed(bytes, states).unwrap().is_none());
+        },
+        move |bytes: &[u8]| {
+            let (host, states) = &mut *ask_host.borrow_mut();
+            host.feed(bytes, states).unwrap().expect("an answer")
+        },
+    );
+    let mut hosted = Vec::new();
+    output::write_hosted_chunks(&mut sim, &options, &labels, &mut hosted, Box::new(remote)).unwrap();
+    let states = std::mem::take(&mut host.borrow_mut().1);
+    let finished = finish_split(&hosted, Some(&states));
+    assert!(finished == in_turn, "Hosted chunks finished elsewhere differ from chunks written in turn");
+}
+
+/// Finishes the split chunks of `raw` in order, as the browser's second worker does,
+/// with the territory states given in pieces when there are any.
+fn finish_split(raw: &[u8], states: Option<&[u8]>) -> Vec<u8> {
+    let mut split = output::Split::default();
+    // The states in pieces of whole items: each piece is added when a chunk waits.
+    let mut pieces = Vec::new();
+    if let Some(states) = states {
+        let (mut take, mut items) = (0, 0);
+        while take < states.len() {
+            let start = take;
+            take = skip_state_item(states, take);
+            items += 1;
+            if items % 7 == 1 {
+                pieces.push(states[start..take].to_vec());
+            } else {
+                pieces.last_mut().unwrap().extend_from_slice(&states[start..take]);
+            }
+        }
+    }
+    let mut pieces = pieces.into_iter();
+    let (mut finished, mut at, mut chunks, mut fights, mut waits) = (raw[..8].to_vec(), 8, 0, 0, 0);
+    while at < raw.len() {
+        let (kind, len) = (raw[at], u32::from_le_bytes(raw[at + 1..at + 5].try_into().unwrap()) as usize);
+        let mut payload = raw[at + 5..at + 5 + len].to_vec();
+        if kind == 2 {
+            let count = u32::from_le_bytes(payload[1..5].try_into().unwrap()) as usize;
+            let data = 5 + 12 * count;
+            fights += payload[5 + 4 * count..5 + 8 * count].iter().filter(|&&b| b != 0).count();
+            let frames = if states.is_some() {
+                let mut done = split.begin(payload[data..].to_vec()).unwrap();
+                while done.is_none() {
+                    waits += 1;
+                    split.add_states(&pieces.next().expect("states for a waiting chunk")).unwrap();
+                    done = split.resume().unwrap();
+                }
+                done.unwrap()
+            } else {
+                split.finish(&payload[data..]).unwrap()
+            };
+            payload.truncate(data);
+            payload.extend(frames);
+            chunks += 1;
+        }
+        finished.push(kind);
+        finished.extend((payload.len() as u32).to_le_bytes());
+        finished.extend(payload);
+        at += 5 + len;
+    }
+    assert!(chunks > 10, "Only {chunks} chunks were written");
+    assert!(fights > 0, "The sides never fought");
+    assert!(states.is_none() || waits > 10, "Chunks waited for states only {waits} times");
+    finished
+}
+
+/// The end of the territory state item at `at` in a territory worker's stream.
+fn skip_state_item(bytes: &[u8], mut at: usize) -> usize {
+    let u32_at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let kind = bytes[at];
+    at += 1;
+    if kind == 1 {
+        // The start: the grid's size, the sides and their label cells.
+        at += 9;
+        let sides = bytes[at];
+        at += 1 + 8 * sides as usize;
+    }
+    // A state: tick, changes, version, city colors, labels.
+    at += 4;
+    at = if bytes[at] == 0 { at + 1 + 4 + u32_at(at + 1) } else { at + 1 + 4 + 6 * u32_at(at + 1) };
+    at = if bytes[at] == 1 { at + 9 } else { at + 1 };
+    at = if bytes[at] == 1 { at + 1 + 4 + u32_at(at + 1) } else { at + 1 };
+    at + 1 + 4 + u32_at(at + 1)
 }

@@ -2,7 +2,7 @@
 //! phases, including mountain sliding, retreat and near-waypoint routing.
 
 use crate::geom::Vec2;
-use crate::grid::{Grid, CELL};
+use crate::grid::{PointGrid, CELL};
 use crate::num::{native_masked_matrix_sum, numpy_round, python_hypot, sum_perimeter_offsets};
 use crate::replay::Replay;
 use crate::replay::Unit;
@@ -75,6 +75,23 @@ pub fn mountain_projection(desired: Vec2, push: Vec2) -> Option<(Vec2, f64, Vec2
     Some((slide, length, direction))
 }
 
+impl Scratch {
+    /// The units alive at the latest step, ascending by id.
+    pub fn living(&self) -> &[usize] {
+        &self.living
+    }
+
+    /// The living units at their contact positions, as the latest step left them.
+    pub fn contact_grid(&self) -> &PointGrid {
+        self.enemy_grid.as_ref().expect("a movement step builds the contact grid")
+    }
+
+    /// How many units there were at the latest step.
+    pub fn seen_count(&self) -> usize {
+        self.seen
+    }
+}
+
 /// Reused per-tick buffers, so a step allocates nothing once warmed up.
 #[derive(Default)]
 pub struct Scratch {
@@ -94,17 +111,20 @@ pub struct Scratch {
     enemy_hits: Vec<Vec<usize>>,
     initial_path_indices: Vec<usize>,
     living: Vec<usize>,
+    /// How many units the previous step saw.
+    seen: usize,
     before_enemy_reset: Vec<Vec2>,
-    enemy_mask: Vec<bool>,
     column_x: Vec<f64>,
     column_y: Vec<f64>,
-    grid: Option<Grid>,
-    near: Vec<usize>,
+    grid: Option<PointGrid>,
+    enemy_grid: Option<PointGrid>,
+    side_living: Vec<Vec<usize>>,
 }
 
-fn reset<T: Clone>(buffer: &mut Vec<T>, count: usize, value: T) {
-    buffer.clear();
-    buffer.resize(count, value);
+fn grow<T: Clone>(buffer: &mut Vec<T>, count: usize, value: T) {
+    if buffer.len() < count {
+        buffer.resize(count, value);
+    }
 }
 
 /// One tick of movement. `speed_for` gives a unit's speed on its terrain and `rng`
@@ -116,28 +136,79 @@ pub fn step(replay: &mut Replay, speed_for: &dyn Fn(&Unit, &MapSurface) -> f64, 
     let full_precision = replay.full_precision_positions();
     let rounded_retreat = replay.rounded_retreat_comparison();
     let conditional_rolls = replay.conditional_retreat_rolls();
-    reset(&mut s.positions, count, Vec2::default());
-    reset(&mut s.proposals, count, Vec2::default());
-    reset(&mut s.directions, count, Vec2::default());
-    reset(&mut s.goals, count, Vec2::default());
-    reset(&mut s.speeds, count, 0.0);
-    reset(&mut s.moving, count, false);
-    reset(&mut s.reached, count, false);
-    reset(&mut s.mountain_handled, count, false);
-    reset(&mut s.outside, count, false);
-    reset(&mut s.friend_blocked, count, false);
-    reset(&mut s.rerouted, count, false);
-    reset(&mut s.enemy_blocked, count, false);
-    reset(&mut s.initial_path_indices, count, 0);
-    s.friend_hits.iter_mut().for_each(Vec::clear);
-    s.friend_hits.resize_with(count, Vec::new);
-    s.enemy_hits.iter_mut().for_each(Vec::clear);
-    s.enemy_hits.resize_with(count, Vec::new);
+    // Every array is indexed by unit id and only ever read for living units, so
+    // only their entries are reset (below, once the living units are known).
+    grow(&mut s.positions, count, Vec2::default());
+    grow(&mut s.proposals, count, Vec2::default());
+    grow(&mut s.directions, count, Vec2::default());
+    grow(&mut s.goals, count, Vec2::default());
+    grow(&mut s.speeds, count, 0.0);
+    grow(&mut s.moving, count, false);
+    grow(&mut s.reached, count, false);
+    grow(&mut s.mountain_handled, count, false);
+    grow(&mut s.outside, count, false);
+    grow(&mut s.friend_blocked, count, false);
+    grow(&mut s.rerouted, count, false);
+    grow(&mut s.enemy_blocked, count, false);
+    grow(&mut s.initial_path_indices, count, 0);
+    grow(&mut s.before_enemy_reset, count, Vec2::default());
+    if s.friend_hits.len() < count {
+        s.friend_hits.resize_with(count, Vec::new);
+        s.enemy_hits.resize_with(count, Vec::new);
+    }
     let units = &mut replay.units;
-    s.living.clear();
-    s.living.extend(units.iter().filter(|u| u.alive()).map(|u| u.id));
-    let draw_retreat_rolls = !conditional_rolls || units.iter().any(|u| u.alive() && u.damage_received > 0.0);
-    for i in 0..count {
+    // The living units: last step's, less those that died since, and those added
+    // since. A unit that died gets the fields every step gives a unit that is not
+    // alive, once; they stay the same after that, so later steps leave it alone.
+    let finish = |unit: &mut Unit| {
+        unit.previous_position = unit.position;
+        unit.simulation_position = unit.position;
+        unit.contact_position = unit.position;
+        unit.fighting = false;
+        unit.speed = 0.0;
+        unit.retreating = false;
+        unit.retreated = false;
+        unit.ship_land_blocked = unit.ship && surface.at(unit.position) != Terrain::Water;
+    };
+    let mut kept = 0;
+    for read in 0..s.living.len() {
+        let i = s.living[read];
+        if units[i].alive() {
+            s.living[kept] = i;
+            kept += 1;
+        } else {
+            finish(&mut units[i]);
+        }
+    }
+    s.living.truncate(kept);
+    for i in s.seen.min(count)..count {
+        if units[i].alive() {
+            s.living.push(i);
+        } else {
+            finish(&mut units[i]);
+        }
+    }
+    s.seen = count;
+    for &i in &s.living {
+        s.positions[i] = Vec2::default();
+        s.proposals[i] = Vec2::default();
+        s.directions[i] = Vec2::default();
+        s.goals[i] = Vec2::default();
+        s.speeds[i] = 0.0;
+        s.moving[i] = false;
+        s.reached[i] = false;
+        s.mountain_handled[i] = false;
+        s.outside[i] = false;
+        s.friend_blocked[i] = false;
+        s.rerouted[i] = false;
+        s.enemy_blocked[i] = false;
+        s.initial_path_indices[i] = 0;
+        s.friend_hits[i].clear();
+        s.enemy_hits[i].clear();
+    }
+    let draw_retreat_rolls = !conditional_rolls || s.living.iter().any(|&i| units[i].damage_received > 0.0);
+    for a in 0..s.living.len() {
+        let i = s.living[a];
         let unit = &mut units[i];
         s.initial_path_indices[i] = unit.path_index;
         s.positions[i] = unit.position;
@@ -149,9 +220,6 @@ pub fn step(replay: &mut Replay, speed_for: &dyn Fn(&Unit, &MapSurface) -> f64, 
         unit.retreating = false;
         unit.retreated = false;
         unit.ship_land_blocked = false;
-        if !unit.alive() {
-            continue;
-        }
         s.moving[i] = unit.path_index < unit.path.len();
         unit.had_objective = s.moving[i];
         let mut chance = (if s.moving[i] { 0.0 } else { 5.0 }) * unit.damage_received / unit.health.max(1e-9).sqrt() * (3.0 - 2.0 * (unit.morale / 100.0));
@@ -170,20 +238,15 @@ pub fn step(replay: &mut Replay, speed_for: &dyn Fn(&Unit, &MapSurface) -> f64, 
         let retreat = chance > roll;
         let (owner, position, damaged) = (units[i].owner, units[i].position, units[i].damage_received > 0.0);
         if damaged && retreat {
-            reset(&mut s.enemy_mask, count, false);
-            let mut enemies = 0usize;
-            for u in units.iter() {
-                if u.alive() && u.owner != owner && (u.position - position).length_squared() <= 36.0 * 36.0 {
-                    s.enemy_mask[u.id] = true;
-                    enemies += 1;
-                }
-            }
+            // The living units are the units alive now, in id order.
+            let is_enemy = |u: &Unit| u.alive() && u.owner != owner && (u.position - position).length_squared() <= 36.0 * 36.0;
+            let enemies = s.living.iter().filter(|&&id| is_enemy(&units[id])).count();
             if enemies > 0 {
                 let row = s.living.iter().position(|&id| id == i).unwrap();
                 s.column_x.clear();
                 s.column_y.clear();
                 for &id in &s.living {
-                    let enemy = s.enemy_mask[id];
+                    let enemy = is_enemy(&units[id]);
                     s.column_x.push(if enemy { units[id].position.x } else { 0.0 });
                     s.column_y.push(if enemy { units[id].position.y } else { 0.0 });
                 }
@@ -230,12 +293,13 @@ pub fn step(replay: &mut Replay, speed_for: &dyn Fn(&Unit, &MapSurface) -> f64, 
     }
     let mut mountain_x = [0.0f64; 32];
     let mut mountain_y = [0.0f64; 32];
-    for i in 0..count {
+    for a in 0..s.living.len() {
+        let i = s.living[a];
         if !s.moving[i] {
             continue;
         }
         let p = s.proposals[i].truncate();
-        if !EDGE_OFFSETS.iter().any(|&offset| surface.at(p + offset) == Terrain::Mountain) {
+        if !surface.mountain_at_edge(p, &EDGE_OFFSETS) {
             continue;
         }
         s.mountain_handled[i] = true;
@@ -272,7 +336,8 @@ pub fn step(replay: &mut Replay, speed_for: &dyn Fn(&Unit, &MapSurface) -> f64, 
         s.directions[i] = direction;
     }
     // Ships wait at a land proposal before they can disembark.
-    for i in 0..count {
+    for a in 0..s.living.len() {
+        let i = s.living[a];
         if units[i].ship && surface.at(s.proposals[i]) != Terrain::Water {
             s.proposals[i] = s.positions[i];
             units[i].ship_land_blocked = true;
@@ -281,28 +346,33 @@ pub fn step(replay: &mut Replay, speed_for: &dyn Fn(&Unit, &MapSurface) -> f64, 
     // The native hard boundary is 24. Reroutes recheck at 22. Both checks
     // include equality. The hit matrix is built once before resetting any
     // blocked proposal, and retries proceed in stable unit order.
-    let grid = s.grid.get_or_insert_with(|| Grid::new(CELL));
-    grid.build(replay.map.width, replay.map.height, &s.living, |id| s.proposals[id]);
+    let grid = s.grid.get_or_insert_with(|| PointGrid::new(CELL));
+    grid.build(replay.map.width, replay.map.height, &s.living, |id| (s.proposals[id], units[id].owner));
     for a in 0..s.living.len() {
         let i = s.living[a];
-        grid.near(s.proposals[i], 1, &mut s.near);
-        for &j in &s.near {
-            if i == j || units[i].owner != units[j].owner {
-                continue;
+        let (owner, p) = (units[i].owner as u32, s.proposals[i]);
+        let hits = &mut s.friend_hits[i];
+        grid.for_near(p.x, p.y, 1, |q| {
+            if q.id as usize != i && q.side == owner && (p - Vec2::new(q.x, q.y)).length_squared() <= 576.0 {
+                hits.push(q.id as usize);
             }
-            if (s.proposals[i] - s.proposals[j]).length_squared() <= 576.0 {
-                s.friend_hits[i].push(j);
-                s.friend_blocked[i] = true;
-            }
+        });
+        if !hits.is_empty() {
+            s.friend_blocked[i] = true;
+            // The nearest obstacle is the first of equally near ones by id.
+            hits.sort_unstable();
         }
     }
-    for i in 0..count {
+    for a in 0..s.living.len() {
+        let i = s.living[a];
         if s.friend_blocked[i] {
             s.proposals[i] = s.positions[i];
         }
     }
     let slack_limit = 24.0 * 1.05;
-    for i in 0..count {
+    let mut side_lists_made = false;
+    for a in 0..s.living.len() {
+        let i = s.living[a];
         if !s.friend_blocked[i] || !s.moving[i] || s.outside[i] || units[i].ship_land_blocked {
             continue;
         }
@@ -317,20 +387,31 @@ pub fn step(replay: &mut Replay, speed_for: &dyn Fn(&Unit, &MapSurface) -> f64, 
         if waypoint_slack > 0.0 {
             // A friendly unit occupying a nearby destination consumes
             // that waypoint without moving the blocked unit this tick.
-            let mut occupied = false;
-            for &j in &s.living {
-                if j == i || units[j].owner != units[i].owner {
-                    continue;
+            // The living units of each side, in order, made once a step when needed.
+            if !side_lists_made {
+                for list in s.side_living.iter_mut() {
+                    list.clear();
+                }
+                for &j in &s.living {
+                    let owner = units[j].owner;
+                    if s.side_living.len() <= owner {
+                        s.side_living.resize_with(owner + 1, Vec::new);
+                    }
+                    s.side_living[owner].push(j);
+                }
+                side_lists_made = true;
+            }
+            let original_self = if s.reached[i] { s.goals[i] } else { forward };
+            let occupied = s.side_living[units[i].owner].iter().any(|&j| {
+                if j == i {
+                    return false;
                 }
                 let mut original_other = if s.moving[j] { s.positions[j] + s.directions[j] * s.speeds[j] } else { s.positions[j] };
                 if s.reached[j] {
                     original_other = s.goals[j];
                 }
-                let original_self = if s.reached[i] { s.goals[i] } else { forward };
-                if (original_other - original_self).length_squared() <= 36.0 * 36.0 && (s.positions[j] - s.goals[i]).length_squared() < waypoint_slack * waypoint_slack {
-                    occupied = true;
-                }
-            }
+                (original_other - original_self).length_squared() <= 36.0 * 36.0 && (s.positions[j] - s.goals[i]).length_squared() < waypoint_slack * waypoint_slack
+            });
             if occupied {
                 if !units[i].retreating {
                     units[i].path_index += 1;
@@ -381,33 +462,40 @@ pub fn step(replay: &mut Replay, speed_for: &dyn Fn(&Unit, &MapSurface) -> f64, 
         s.directions[i] = (candidate - s.positions[i]) * (1.0 / s.speeds[i].max(1e-9));
         s.rerouted[i] = true;
     }
-    for i in 0..count {
+    for a in 0..s.living.len() {
+        let i = s.living[a];
         units[i].contact_position = s.proposals[i];
     }
     let enemy_limit = (18.0 * 1.9) * (18.0 * 1.9);
-    let grid = s.grid.as_mut().unwrap();
-    grid.build(replay.map.width, replay.map.height, &s.living, |id| s.proposals[id]);
+    // Combat finds its contacts in this grid too: it holds every living unit at its
+    // contact position.
+    let grid = s.enemy_grid.get_or_insert_with(|| PointGrid::new(CELL));
+    grid.build(replay.map.width, replay.map.height, &s.living, |id| (s.proposals[id], units[id].owner));
     for a in 0..s.living.len() {
         let i = s.living[a];
-        grid.near(s.proposals[i], 1, &mut s.near);
-        for &j in &s.near {
-            if units[i].owner == units[j].owner {
-                continue;
+        let (owner, p) = (units[i].owner as u32, s.proposals[i]);
+        let hits = &mut s.enemy_hits[i];
+        // Only the nearest enemy distances are used, so their order does not matter.
+        grid.for_near(p.x, p.y, 1, |q| {
+            if q.side != owner && (p - Vec2::new(q.x, q.y)).length_squared() <= enemy_limit {
+                hits.push(q.id as usize);
             }
-            if (s.proposals[i] - s.proposals[j]).length_squared() <= enemy_limit {
-                s.enemy_hits[i].push(j);
-                s.enemy_blocked[i] = true;
-            }
+        });
+        if !hits.is_empty() {
+            s.enemy_blocked[i] = true;
         }
     }
-    s.before_enemy_reset.clear();
-    s.before_enemy_reset.extend_from_slice(&s.proposals);
-    for i in 0..count {
+    for &i in &s.living {
+        s.before_enemy_reset[i] = s.proposals[i];
+    }
+    for a in 0..s.living.len() {
+        let i = s.living[a];
         if s.enemy_blocked[i] && s.moving[i] && !units[i].retreating {
             s.proposals[i] = s.positions[i];
         }
     }
-    for i in 0..count {
+    for a in 0..s.living.len() {
+        let i = s.living[a];
         if !s.enemy_blocked[i] || !s.moving[i] || units[i].retreating {
             continue;
         }
@@ -421,7 +509,8 @@ pub fn step(replay: &mut Replay, speed_for: &dyn Fn(&Unit, &MapSurface) -> f64, 
             s.enemy_blocked[i] = false;
         }
     }
-    for i in 0..count {
+    for a in 0..s.living.len() {
+        let i = s.living[a];
         let unit = &mut units[i];
         if !unit.alive() {
             continue;

@@ -8,7 +8,7 @@ JSONL output (`--render-state`, the default format) is unchanged. It is used by 
 |---|---|
 | `engine/replay-sim/src/output.rs` | Writes the stream |
 | `src-tauri/src/player.rs` | Desktop host: reads the stream, or a JSONL file |
-| `src/player/web-engine.js`, `src/player/web-host.js` | Browser host: the same |
+| `src/player/web-engine.js`, `src/player/territory-worker.js`, `src/player/chunk-worker.js`, `src/player/deflate-worker.js`, `src/player/web-host.js` | Browser host: the same |
 | `src/player/frames.js` | Reads the stream and the chunk header, decodes frames |
 
 ## Stream
@@ -21,6 +21,14 @@ All numbers are little-endian.
    - Kind 2: a chunk.
 
 The first chunk holds frame 0 alone, so playback can start at once. Later chunks hold up to 60 frames. If the simulation fails, the frames before the failure are still written.
+
+### How the engine writes them
+
+The desktop engine simulates on one thread and hands the rest to three others: the territory (updated each tick from the units' cells; paying every 30 ticks waits for it), each frame's outlines and labels (from the grid's changes), and the deflating of each chunk. The chunks are written in order.
+
+The browser does the same with four workers, each with its own copy of the module, and no shared memory between them. The engine worker runs `run(4)`: it sends each tick's territory work, in small batches, to the territory worker (`territory-worker.js`, `TerritoryHost` in `output.rs`), and when paying asks for groups it sends the question and is suspended until the answer comes back (WebAssembly JS Promise Integration). Each chunk record it writes holds the usual header, then a body of frame parts. The territory worker passes a territory state for each update to the chunk worker (`chunk-worker.js`), which pairs them with the frame parts (`Split`), makes the outlines and labels, and keeps a chunk waiting until its states have come. The deflate worker (`deflate-worker.js`) deflates the frames, and the chunk worker passes the finished chunks to the page in order.
+
+A browser without JS Promise Integration uses two workers: the engine worker runs `run(3)`, whose chunk bodies hold the territory states too, and the chunk worker finishes them with `finish`. Every way writes the same bytes as one thread does (`chunks_are_the_same_with_threads_in_turn_and_split` in `tests/compatibility.rs`).
 
 ## Chunk
 
@@ -72,7 +80,7 @@ Health and contour points keep full precision: health picks a unit's sprite at e
 
 The complete frame of a chunk lists the deaths of the last 100 frames. Later frames list only new deaths. The player draws a death for 75 frames.
 
-The core JSON holds `economy.fields` (`zrtyz`, `zasdxz`, `industrial_zone`, `city_enc`), `troop_casualties`, `strength`, `capitals`, `city_colors` and `centres`, each side's label point in world pixels or null. City positions come from the static record.
+The core JSON holds `economy.fields` (`zrtyz`, `zasdxz`, `industrial_zone`, `city_enc`), `troop_casualties`, `strength`, `capitals`, `city_colors` and `centres`, each side's label point in world pixels or null. City positions come from the static record. Labels are placed every 30 territory updates (a second) for the sides whose cells changed since; the game places them as its territory changes.
 
 `decodeChunk` in `src/player/frames.js` rebuilds the same state records as the JSONL output, limited to the fields the player draws.
 
@@ -85,6 +93,16 @@ On 20 October 2026, on the development machine, with a 43,350-frame replay:
 | Output | 1,233 MB | 36 MB |
 | Desktop engine | 15.6 s (34.4 s before the territory and contour caches) | 7.9 s |
 | WebAssembly engine under Node | 53 s (163 s before) | 24.7 s |
+
+On 12 December 2026, with the 1.5.1 10-player free-for-all `replay_84962537351.rep` (162,213 frames, a 90-minute game):
+
+| | Before | After |
+|---|---|---|
+| Desktop engine, all chunks | 82.6 s | 16.5 s |
+| WebAssembly engine in Chrome, four workers, all chunks | 124 s (under Node) | 18.5 to 19.4 s |
+| WebAssembly engine in Chrome, two workers, all chunks | 124 s (under Node) | about 23 s |
+
+Both write the same frames as before, except labels placed every second instead of every third of a second.
 
 Across 90 dev replays the chunks took 842 MB against 22.9 GB of JSONL. For each of those replays, every field listed above matched the JSONL output of the same build after decoding. Positions, morale and directions match to float32 precision. Front lines moved by less than 0.001 px.
 

@@ -4,6 +4,9 @@ use crate::replay::{Production, Replay, Unit, UnitType};
 use crate::sim::Random;
 use crate::territory::Territory;
 
+/// The lowest production rate the game produces at; a rate of 0 counts as this.
+const MIN_PRODUCTION_RATE: f64 = 0.01;
+
 pub struct Economy {
     pub funds: Vec<f64>,
     pub production_rates: Vec<f64>,
@@ -118,7 +121,11 @@ impl Economy {
             for group in self.city_groups[side].clone() {
                 let kind = self.production_types[side];
                 let price = if kind == UnitType::Infantry { 200.0 } else { 400.0 };
-                if !(self.funds[side] > python_round(price / self.production_rates[side], 3)) {
+                // A side that sets its rate to 0 still produces once its funds pass the
+                // price at the lowest rate (1.5.1 core: a paused side with 118,404 funds
+                // rolls a city and builds; orders then name those units).
+                let rate = self.production_rates[side].max(MIN_PRODUCTION_RATE);
+                if !(self.funds[side] > python_round(price / rate, 3)) {
                     continue;
                 }
                 let candidates: Vec<i32> = group.iter().copied().filter(|city| self.industrial_zones[side].contains(city)).collect();

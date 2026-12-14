@@ -4,6 +4,7 @@
 // link with its own preview (share/ serves them):
 //   (the folder)          home
 //   leaderboard           the Elo and World rankings, as More of Dots shows them
+//   drafting              split a 10-player map into two teams of five (drafting/page.js)
 //   <tournament>          bracket; a tournament's earlier ids (its aliases) lead here
 //   <tournament>/<match>  bracket with that match's replays open
 //   <tournament>/replays  every replay of the tournament
@@ -273,7 +274,7 @@ function showPage(key, title, html) {
   return fresh;
 }
 // The site's tabs, centred as in More of Dots. `active` is the path of the current tab.
-const TABS = [["", "Replays"], ["leaderboard", "Leaderboard"]];
+const TABS = [["", "Replays"], ["leaderboard", "Leaderboard"], ["drafting", "Drafting"]];
 const header = (wide = false, active = null) =>
   `<header class="site-header${wide ? " wide" : ""}"><div><a class="brand" href="${root}">${icons.logo}<span>War of Dots Replays</span></a>
     <nav class="site-nav" aria-label="Site">${TABS.map(([path, text]) => `<a href="${root}${path}"${path === active ? ' aria-current="page"' : ""}>${text}</a>`).join("")}</nav>
@@ -1337,6 +1338,25 @@ async function showLeaderboard() {
   }
 }
 
+// The Drafting page, loaded the first time it is opened.
+let draftingPage = null;
+async function showDrafting() {
+  const fresh = showPage("drafting", "Drafting · War of Dots Replays",
+    `${header(true, "drafting")}<main class="site-drafting" id="drafting"><p class="empty">Loading the drafting board.</p></main>`);
+  if (!fresh) return;
+  const element = $("#drafting");
+  try {
+    draftingPage ??= import("./drafting/page.js");
+    const page = await draftingPage;
+    if ($("#drafting") !== element) return;
+    page.mount(element);
+    leaving = page.unmount;
+  } catch {
+    draftingPage = null;
+    if ($("#drafting") === element) element.innerHTML = '<p class="empty">The drafting board could not be loaded. Reload the page to try again.</p>';
+  }
+}
+
 // Watching.
 function enterPlayer(back) {
   leaving?.();
@@ -1437,6 +1457,7 @@ async function route() {
   const parts = currentPath().split("/").filter(Boolean).map(decodeURIComponent);
   if (!parts.length) return showHome();
   if (parts[0] === "leaderboard" && parts.length === 1) return showLeaderboard();
+  if (parts[0] === "drafting" && parts.length === 1) return showDrafting();
   if (parts[0] === "mine") return parts[1] ? watchMine(parts[1]) : showHome();
   if (parts[0] === "r") return parts[1] ? watchShared(parts[1]) : showHome();
   // A tournament's earlier address leads to its current one, keeping the rest of the link.
@@ -1489,9 +1510,11 @@ addEventListener("dragenter", (event) => carriesFiles(event) && document.body.cl
 addEventListener("dragleave", (event) => carriesFiles(event) && document.body.classList.toggle("dragging", --dragDepth > 0));
 addEventListener("drop", (event) => {
   if (view !== "page") return;
-  event.preventDefault();
   dragDepth = 0;
   document.body.classList.remove("dragging");
+  // Files a page took itself (the Drafting page's map picker) are not kept as replays.
+  if (event.defaultPrevented) return;
+  event.preventDefault();
   const files = [...(event.dataTransfer?.files ?? [])];
   if (files.length) void keepFiles(files);
 });

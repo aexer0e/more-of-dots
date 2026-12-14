@@ -1,0 +1,131 @@
+// A map as the game shows it when a match starts: its terrain, cities, flags,
+// capitals, every unit and the front lines, drawn by the Play page's own renderer
+// (src/play/game.js) from the engine's first frame. The Drafting page shades each
+// team's land between the terrain and everything drawn on it.
+import { Game } from "../../play/game.js";
+import { mapBytes } from "./model.js";
+
+const base = new URL(import.meta.env.BASE_URL, document.baseURI).href;
+
+/** A match that is opened, drawn at its first frame, and never played. */
+class Still extends Game {
+  constructor(replay) {
+    super({ canvas: document.createElement("canvas"), base, replay, frame: 0, side: null, room: null, names: null });
+    // As a spectator sees the start: no orders, bars, stats or names, only the flags.
+    this.options = { orders: false, health: false, morale: false, flags: true, stats: false, icons: false, players: false };
+    this.width = 1600;
+    this.shade = [];
+    const renderer = this.renderer,
+      drawWorld = renderer.drawWorld.bind(renderer),
+      drawLocal = renderer.drawLocal.bind(renderer);
+    // The shading goes in right after the terrain, under the lines, cities and units.
+    renderer.drawWorld = (ctx, draw, view) => (draw.type === "shade" ? fill(ctx, draw.fills) : drawWorld(ctx, draw, view));
+    renderer.drawLocal = () => {
+      const at = renderer.draws.findIndex((draw) => draw.type === "image" && draw.name === "map");
+      if (this.shade.length) renderer.draws.splice(at + 1, 0, { type: "shade", fills: this.shade });
+      drawLocal();
+    };
+  }
+  layout() {
+    const [mw, mh] = this.mapSize,
+      width = this.width,
+      height = Math.round((width * mh) / mw);
+    if (this.canvas.width !== width || this.canvas.height !== height) (this.canvas.width = width), (this.canvas.height = height);
+    this.renderer.frame = { ox: 0, oy: 0, vw: width, vh: height, dpr: 1 };
+  }
+  // No controls, sounds, waiting messages or repaints of its own.
+  attach() {}
+  hud() {}
+  loop() {}
+  /** Runs one tick with no orders: the territory and its front lines come with the first. */
+  step() {
+    return new Promise((resolve) => {
+      this.firstFrame = resolve;
+      this.request([null]);
+    });
+  }
+}
+
+function fill(ctx, fills) {
+  for (const { polygons, color, stroke } of fills) {
+    ctx.beginPath();
+    for (const polygon of polygons) {
+      polygon.forEach((point, index) => (index ? ctx.lineTo(point[0], point[1]) : ctx.moveTo(point[0], point[1])));
+      ctx.closePath();
+    }
+    if (color) {
+      ctx.fillStyle = color;
+      ctx.fill("evenodd");
+    }
+    if (stroke) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = Math.max(2, ctx.canvas.width ? 2.5 / ctx.getTransform().a : 2.5);
+      ctx.lineJoin = "round";
+      ctx.stroke();
+    }
+  }
+}
+
+const views = new Map();
+/**
+ * The map of `entry` (model.js: ffaMaps, readUpload) as the game draws it:
+ * `{ mapSize, contours, centres, units, draw(width, fills, zoom) → canvas, sideAt([x, y]) }`:
+ * each side's territory, where its name goes and how many units it has.
+ */
+export function ingameView(entry) {
+  if (!views.has(entry.key)) {
+    const loading = (async () => {
+      const replay = await mapBytes(entry);
+      const game = new Still(replay);
+      await game.load();
+      clearInterval(game.clock);
+      for (let tick = 0; tick < 30 && !game.state?.render?.contours?.length; tick++) await game.step();
+      // Stopped at the start: no clock, no worker.
+      game.destroy();
+      // Drawn on the page, as a map of the game's own size is drawn.
+      game.reuse = undefined;
+      game.paintCache = null;
+      const contours = game.state?.render?.contours ?? [];
+      const paths = contours.map((polygons) => {
+        const path = new Path2D();
+        for (const polygon of polygons) {
+          polygon.forEach((p, i) => (i ? path.lineTo(p[0], p[1]) : path.moveTo(p[0], p[1])));
+          path.closePath();
+        }
+        return path;
+      });
+      const probe = document.createElement("canvas").getContext("2d");
+      const sideAt = ([x, y]) => {
+        const side = paths.findIndex((path) => probe.isPointInPath(path, x, y, "evenodd"));
+        return side >= 0 ? side : null;
+      };
+      // Each side's units, and where its name goes: its capital, or the middle of its units.
+      const units = contours.map(() => []);
+      for (const dot of game.state?.dots ?? []) if (dot.health > 0 && units[dot.color]) units[dot.color].push(dot.position);
+      const capitals = (game.state?.core?.capitals ?? []).map((city) => city.position).filter(Boolean);
+      const centres = units.map((list, side) => {
+        if (!list.length) return null;
+        const capital = capitals.find((position) => sideAt(position) === side);
+        return capital ?? [list.reduce((sum, p) => sum + p[0], 0) / list.length, list.reduce((sum, p) => sum + p[1], 0) / list.length];
+      });
+      return {
+        mapSize: game.mapSize,
+        contours,
+        centres,
+        units: units.map((list) => list.length),
+        /** Draws the map `width` pixels wide; `zoom` is the player's view (src/player/view.js). */
+        draw(width, fills, zoom = { zoom: 1, x: 0, y: 0 }) {
+          game.width = Math.max(1, Math.round(width));
+          game.shade = fills;
+          game.renderer.view = zoom;
+          game.paint(performance.now());
+          return game.canvas;
+        },
+        sideAt,
+      };
+    })();
+    views.set(entry.key, loading);
+    loading.catch(() => views.delete(entry.key));
+  }
+  return views.get(entry.key);
+}

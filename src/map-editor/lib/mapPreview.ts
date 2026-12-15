@@ -3,7 +3,7 @@
 // a 960 x 540 terrain covers 1600 x 900 (engine/replay-sim/src/replay.rs).
 import { shockIndexes } from './preview';
 import type { MapData } from './types';
-import { startingSprite } from '../../shared/unit-art.js';
+import { startingSprite, unitDiameter, usesDots } from '../../shared/unit-art.js';
 import { worldSize } from '../../shared/world.js';
 
 export interface MapPreview {
@@ -73,17 +73,18 @@ export async function drawMapPreview(canvas: HTMLCanvasElement, preview: MapPrev
 
   context.imageSmoothingEnabled = true;
   const sides = data.infantry.length;
+  const heavySize = unitDiameter('tank', usesDots(sides));
   const experiment = preview.mode === 'experiment';
   const units: Array<[string, number[], number]> = [];
   data.infantry.forEach((team, side) => {
     const shocks = experiment ? shockIndexes(team.length) : new Set<number>();
     team.forEach((point, i) => units.push([startingSprite(sides, side, shocks.has(i) ? 'motorised' : 'infantry'), point, 24]));
-    data.tanks[side]?.forEach((point) => units.push([startingSprite(sides, side, 'tank'), point, 24]));
+    data.tanks[side]?.forEach((point) => units.push([startingSprite(sides, side, 'tank'), point, heavySize]));
   });
   for (const [name, point, units_] of units) {
     const image = await sprite(base, name);
     if (!image) continue;
-    const [x, y] = at(point), s = size(units_, 6);
+    const [x, y] = at(point), s = size(units_, units_ / 4);
     context.drawImage(image, x - s / 2, y - s / 2, s, s);
   }
   const capital = await sprite(base, 'capital');

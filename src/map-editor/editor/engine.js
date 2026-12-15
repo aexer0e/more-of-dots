@@ -11,7 +11,7 @@
 // Coordinates are the game's: a 960 x 540 terrain image is played at 1600 x 900,
 // any other size at 1920 x 1080 (engine/replay-sim/src/replay.rs).
 import { SIDE_LABELS, SIDE_NAMES } from "../../shared/sides.js";
-import { dotNames, startingSprite } from "../../shared/unit-art.js";
+import { dotNames, startingSprite, unitDiameter, usesDots } from "../../shared/unit-art.js";
 import { Game } from "../../play/game.js";
 import { prepareMap } from "../../player/map.js";
 import { startingTerritory, shockIndexes } from "../lib/preview";
@@ -1120,7 +1120,8 @@ export class MockupMap {
         const sprite = painter.renderer.sources.get(startingSprite(this.teams, team, type));
         const [x, y] = toCanvas(p);
         context.globalAlpha = 0.7;
-        if (sprite) context.drawImage(sprite, x - 12 * unit, y - 12 * unit, 24 * unit, 24 * unit);
+        const size = unitDiameter(type, usesDots(this.teams)) * unit;
+        if (sprite) context.drawImage(sprite, x - size / 2, y - size / 2, size, size);
       });
       context.globalAlpha = 1;
     }

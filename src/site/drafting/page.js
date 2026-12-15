@@ -171,8 +171,9 @@ function board() {
        ${editing !== null ? `<input type="text" class="dr-label-edit" data-name="${editing}" data-inline value="${escape(state.draft.names[editing])}" placeholder="${SIDE_LABELS[editing]}" maxlength="24" aria-label="${SIDE_LABELS[editing]} player" spellcheck="false" autocomplete="off" style="--side:${SIDE_HEX[editing]}">` : ""}
 `
     : `<p class="empty">${escape(state.error ?? "Drawing the map as the game shows it.")}</p>`;
-  return `<div class="dr-board${usesDots(state.view?.units.length) ? " outlined" : ""}"><aside class="dr-side">${roster()}${teamsPanel()}</aside><div class="dr-map">${map}
-    ${state.view ? `<p class="dr-hint">Click a player's land to put them on Blue, then Red, then no team. Click a name to rename the player. Scroll to zoom and drag to move the map.</p>` : ""}</div></div>`;
+  const outlined = usesDots(state.view?.units.length);
+  return `<div class="dr-board${outlined ? " outlined" : ""}"><aside class="dr-side">${roster()}${teamsPanel()}</aside><div class="dr-map">${map}
+    ${state.view ? `<p class="dr-hint">${outlined ? "White centres mark heavy units. " : ""}Click a player's land to put them on Blue, then Red, then no team. Click a name to rename the player. Scroll to zoom and drag to move the map.</p>` : ""}</div></div>`;
 }
 
 // The ten colours: their names, and each one's team, which a click on its tag changes.
@@ -368,10 +369,11 @@ async function drawThumb(canvas) {
     ctx.drawImage(layout.picture, 0, 0, canvas.width, canvas.height);
     for (let side = 0; side < COLOURS; side++) {
       ctx.fillStyle = SIDE_HEX[side];
-      for (const [x, y] of [...layout.infantry[side], ...layout.tanks[side]]) {
-        if (outlined) drawMiniDot(ctx, side, x * scale, y * scale, 2);
+      for (const [x, y] of layout.infantry[side]) {
+        if (outlined) drawMiniDot(ctx, side, x * scale, y * scale, false);
         else ctx.fillRect(x * scale - 1.5, y * scale - 1.5, 3, 3);
       }
+      for (const [x, y] of layout.tanks[side]) drawMiniDot(ctx, side, x * scale, y * scale, true);
     }
   } catch {
     canvas.closest(".dr-thumb")?.setAttribute("data-failed", "");

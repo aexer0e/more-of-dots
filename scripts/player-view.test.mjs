@@ -27,34 +27,38 @@ test('frame styling follows the original sides even without labels or surviving 
   assert.equal(frameUsesDots({ core: {} }, 4), false);
 });
 
-test('5P through 10P use the same round, side-coloured dot for every unit on every side', () => {
+test('5P through 10P distinguish heavies on cards, in frames, at sea and while fading', () => {
   for (let sides = 5; sides <= 10; sides++) {
     const outlined = usesDots(sides);
     for (let color = 0; color < sides; color++) {
-      const name = `dot_${SIDE_NAMES[color]}`;
-      assert.ok(battlefieldArt.includes(name));
       for (const type of ['infantry', 'motorised', 'tank']) {
+        const name = type === 'tank' ? `dot_heavy_${SIDE_NAMES[color]}` : `dot_${SIDE_NAMES[color]}`;
+        assert.ok(battlefieldArt.includes(name));
         assert.equal(startingSprite(sides, color, type), name);
         for (const ship of [true, false]) {
           const dot = { type, color, ship, health: 30, max_health: 100 };
           assert.equal(unitSprite(dot, outlined), name);
           assert.equal(unitSprite(dot, outlined, true), name);
           assert.equal(unitArt[unitLayer(dot, outlined)], name);
-          assert.deepEqual(unitSize(dot, outlined), [24, 24]);
+          assert.deepEqual(unitSize(dot, outlined), type === 'tank' ? [30, 30] : [24, 24]);
         }
       }
     }
   }
 });
 
-test('dot textures have transparent corners, a black rim and the game colour at the centre', () => {
+test('all dot textures keep the team colour and black rim, only heavies have white centres', () => {
   for (const [side, color] of SIDE_NAMES.entries()) {
-    const { width, height, pixels } = decodePng(readFileSync(new URL(`../public/player-assets/dot_${color}.png`, import.meta.url)));
-    const pixel = (x, y) => [...pixels.subarray(4 * (y * width + x), 4 * (y * width + x + 1))];
-    assert.equal(width, height);
-    assert.equal(pixel(0, 0)[3], 0);
-    assert.deepEqual(pixel(Math.round(width * 0.08), height / 2), [0, 0, 0, 255]);
-    assert.deepEqual(pixel(width / 2, height / 2), [...SIDE_RGB[side], 255]);
+    for (const heavy of [false, true]) {
+      const name = heavy ? `dot_heavy_${color}` : `dot_${color}`;
+      const { width, height, pixels } = decodePng(readFileSync(new URL(`../public/player-assets/${name}.png`, import.meta.url)));
+      const pixel = (x, y) => [...pixels.subarray(4 * (y * width + x), 4 * (y * width + x + 1))];
+      assert.equal(width, height);
+      assert.equal(pixel(0, 0)[3], 0);
+      assert.deepEqual(pixel(Math.round(width * 0.08), height / 2), [0, 0, 0, 255]);
+      assert.deepEqual(pixel(Math.round(width * 0.2), height / 2), [...SIDE_RGB[side], 255]);
+      assert.deepEqual(pixel(width / 2, height / 2), heavy ? [255, 255, 255, 255] : [...SIDE_RGB[side], 255]);
+    }
   }
 });
 

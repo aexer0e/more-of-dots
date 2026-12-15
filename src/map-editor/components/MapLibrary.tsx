@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { CANVAS_HEIGHT, CANVAS_WIDTH, CAPITAL_SIZE, CITY_SIZE, SPRITE_SIZE, TEAM_COUNTS, teamColorForIndex } from '../lib/constants';
 import type { StoredMap } from '../lib/types';
-import { dotNames, usesDots } from '../../shared/unit-art.js';
+import { startingSprite, usesDots } from '../../shared/unit-art.js';
 import { spriteAssets, uiAssets } from '../lib/assets';
 
 interface MapLibraryProps {
@@ -119,7 +119,6 @@ function thumbnailIconSize(map: StoredMap, size: number) {
 
 function MapThumbnail({ map }: { map: StoredMap }) {
   const outlined = usesDots(map.teamCount);
-  const dot = (side: number) => `${import.meta.env.BASE_URL}player-assets/${dotNames[side]}.png`;
   const terrainSource = map.data.map_surface ? `data:image/png;base64,${map.data.map_surface}` : uiAssets.logo;
   const capitalIndexes = new Set(map.data.capitals);
   const aspectRatio = (map.width || CANVAS_WIDTH) / (map.height || CANVAS_HEIGHT);
@@ -135,8 +134,10 @@ function MapThumbnail({ map }: { map: StoredMap }) {
         <span aria-hidden="true" className="map-thumb-overlay">
           {(['infantry', 'tanks'] as const).map((kind) => map.data[kind].flatMap((team, side) => {
             const type = kind === 'tanks' ? 'tank' : 'infantry';
-            const sprite = outlined ? dot(side) : spriteAssets[teamColorForIndex(side)][type];
-            const size = thumbnailIconSize(map, SPRITE_SIZE + (!outlined && type === 'tank' ? 4 : 0));
+            const sprite = outlined
+              ? `${import.meta.env.BASE_URL}player-assets/${startingSprite(map.teamCount, side, type)}.png`
+              : spriteAssets[teamColorForIndex(side)][type];
+            const size = thumbnailIconSize(map, SPRITE_SIZE + (type === 'tank' ? 4 : 0));
             return team.map(([x, y], unitIndex) => (
               <img
                 alt=""

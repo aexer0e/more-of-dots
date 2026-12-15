@@ -8,21 +8,31 @@ export const usesDots = (sides) => sides > SPRITE_SIDES;
 export const frameUsesDots = (state, sides) =>
   usesDots(state.core.strength?.length || state.render?.contours?.length || sides);
 
-export const dotNames = SIDE_NAMES.map((color) => `dot_${color}`);
+// Keep the regular and heavy layers together so the editor preloads both sets.
+export const dotNames = [
+  ...SIDE_NAMES.map((color) => `dot_${color}`),
+  ...SIDE_NAMES.map((color) => `dot_heavy_${color}`),
+];
+const dotIndex = (side, type) => side + (type === "tank" ? SIDE_NAMES.length : 0);
 export const startingSprite = (sides, side, type) =>
-  usesDots(sides) ? dotNames[side] : `${SIDE_NAMES[side]}_${type}_100`;
+  usesDots(sides) ? dotNames[dotIndex(side, type)] : `${SIDE_NAMES[side]}_${type}_100`;
 
-// Match the 24-unit diameter and roughly 3.6-unit black rim of the full-size dots.
-export const DOT_INNER_RATIO = 0.7;
-export function drawMiniDot(ctx, side, x, y, radius) {
-  ctx.beginPath();
-  ctx.arc(x, y, radius, 0, Math.PI * 2);
-  ctx.fillStyle = "#000";
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(x, y, radius * DOT_INNER_RATIO, 0, Math.PI * 2);
-  ctx.fillStyle = SIDE_HEX[side];
-  ctx.fill();
+export const unitDiameter = (type, outlined) => outlined && type === "tank" ? 30 : 24;
+
+// Both the PNG generator and tiny map cards use these circles, outside in.
+// The white centre stays visible on dark colours even when zoomed out.
+export const dotCircles = (side, heavy) => heavy
+  ? [[1, "#000"], [0.78, SIDE_HEX[side]], [0.46, "#000"], [0.32, "#fff"]]
+  : [[1, "#000"], [0.7, SIDE_HEX[side]]];
+
+export function drawMiniDot(ctx, side, x, y, heavy) {
+  const radius = heavy ? 3.5 : 2;
+  for (const [ratio, fill] of dotCircles(side, heavy)) {
+    ctx.beginPath();
+    ctx.arc(x, y, radius * ratio, 0, Math.PI * 2);
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
 }
 
 // The same index selects a canvas sprite, a WebGL texture layer and a replay image.
@@ -39,7 +49,7 @@ export const battlefieldArt = [
 ];
 
 export function unitLayer(dot, outlined, dead = false) {
-  if (outlined) return layers.length + dot.color;
+  if (outlined) return layers.length + dotIndex(dot.color, dot.type);
   const base = dot.color * (2 + types.length * 3);
   if (dot.ship) return base + (dot.type === "tank" ? 1 : 0);
   const type = types.indexOf(dot.type);
@@ -51,5 +61,7 @@ export const unitSprite = (dot, outlined, dead = false) => unitArt[unitLayer(dot
 
 export function unitSize(dot, outlined) {
   const scale = dot.ship_timer > 0 ? 1 + Math.sin(dot.ship_timer / 4) / 12 : 1;
-  return dot.ship && !outlined ? [36 * scale, 18 * scale] : [24 * scale, 24 * scale];
+  if (dot.ship && !outlined) return [36 * scale, 18 * scale];
+  const size = unitDiameter(dot.type, outlined) * scale;
+  return [size, size];
 }

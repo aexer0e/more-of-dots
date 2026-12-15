@@ -107,12 +107,12 @@ export function mapThumbnail(map, base) {
           context.fillStyle = COLORS[side];
           for (const list of [layout.infantry, layout.tanks])
             for (const [x, y] of list?.[side] || []) {
-              if (outlined) {
-                drawMiniDot(context, side, x * k, y * k, 2);
+              if (outlined || list === layout.tanks) {
+                drawMiniDot(context, side, x * k, y * k, list === layout.tanks);
                 continue;
               }
               context.beginPath();
-              context.arc(x * k, y * k, list === layout.tanks ? 2 : 1.5, 0, Math.PI * 2);
+              context.arc(x * k, y * k, 1.5, 0, Math.PI * 2);
               context.fill();
             }
         }

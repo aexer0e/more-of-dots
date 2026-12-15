@@ -969,6 +969,7 @@ impl<S: FnMut(&[u8]), A: FnMut(&[u8]) -> Vec<u8>> HostedTerritory<S, A> {
         for &color in &sim.territory.city_colors {
             batch.u32(color as u32);
         }
+        batch.u8(sim.territory.cell_groups as u8);
         HostedTerritory { batch, send, ask, influence: Vec::new(), cells: Vec::new() }
     }
 }
@@ -1104,6 +1105,7 @@ impl TerritoryHost {
                     let colors = (0..take.u32()?).map(|_| take.u32().map(|c| c as usize)).collect::<io::Result<Vec<usize>>>()?;
                     // As `write_chunks_threaded` sets up its territory thread.
                     let mut territory = Territory::with_city_colors(width, height, sides, colors);
+                    territory.cell_groups = take.u8()? != 0;
                     territory.record_changes = true;
                     territory.reset = territory.regions.is_some();
                     territory.colors_sent = None;
@@ -1150,7 +1152,7 @@ impl TerritoryHost {
                     territory.update_cells(self.influence.clone(), cells, &self.cities);
                     states.u8(SPLIT_STATE);
                     put_state(states, &territory_state(territory, tick));
-                    if tick % 30 == PREPARE_TICK && territory.regions.is_some() {
+                    if !territory.cell_groups && tick % 30 == PREPARE_TICK && territory.regions.is_some() {
                         territory.prepare_groups();
                     }
                 }
@@ -1679,7 +1681,8 @@ fn write_chunks_as(sim: &mut Simulator, options: &RunOptions, labels: &LabelRend
         // As `write_chunks_threaded`: a fresh territory here keeps what paying and
         // producing read.
         let sides = sim.replay.side_count();
-        let fresh = Territory::new(sim.replay.map.width, sim.replay.map.height, sides, &sim.replay.units, &sim.replay.map.cities);
+        let mut fresh = Territory::new(sim.replay.map.width, sim.replay.map.height, sides, &sim.replay.units, &sim.replay.map.cities);
+        fresh.cell_groups = sim.territory.cell_groups;
         let territory = std::mem::replace(&mut sim.territory, fresh);
         sim.territory.influence_units = territory.influence_units;
         sim.territory.city_colors = territory.city_colors;
@@ -1773,7 +1776,8 @@ fn write_chunks_threaded(sim: &mut Simulator, options: &RunOptions, output: &mut
         let cities = sim.replay.map.cities.clone();
         // The territory moves to its thread and comes back when the run ends. Here a
         // fresh one keeps what paying and producing read.
-        let fresh = Territory::new(sim.replay.map.width, sim.replay.map.height, sides, &sim.replay.units, &cities);
+        let mut fresh = Territory::new(sim.replay.map.width, sim.replay.map.height, sides, &sim.replay.units, &cities);
+        fresh.cell_groups = sim.territory.cell_groups;
         let mut territory = std::mem::replace(&mut sim.territory, fresh);
         sim.territory.influence_units = territory.influence_units.clone();
         sim.territory.city_colors = territory.city_colors.clone();

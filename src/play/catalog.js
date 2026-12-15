@@ -33,10 +33,12 @@ export async function officialMaps() {
 export function mapReplay(map) {
   const { path, infantry, tanks, cities, capitals, bridges } = map.layout;
   const root = {
-    version: "1.4.1",
+    version: "1.5.1",
     mode: modeForSides(map.sides),
     map: { path, infantry, tanks, cities, capitals, bridges: bridges ?? [] },
     end: 0,
+    // Played now, so by the game's current rules (see the engine's `Replay::recorded`).
+    recorded: Math.floor(Date.now() / 1000),
   };
   return new TextEncoder().encode(JSON.stringify(root));
 }

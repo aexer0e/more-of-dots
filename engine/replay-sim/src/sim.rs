@@ -99,7 +99,8 @@ pub struct Simulator {
 impl Simulator {
     pub fn new(mut replay: Replay) -> Simulator {
         let sides = replay.side_count();
-        let territory = Territory::new(replay.map.width, replay.map.height, sides, &replay.units, &replay.map.cities);
+        let mut territory = Territory::new(replay.map.width, replay.map.height, sides, &replay.units, &replay.map.cities);
+        territory.cell_groups = replay.cell_groups();
         let economy = Economy::new(&replay, &territory);
         let pending_orders = std::mem::take(&mut replay.orders);
         Simulator {

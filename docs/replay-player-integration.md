@@ -208,3 +208,17 @@ The engine was then made faster without changing what it simulates. Every step w
 | --- | --- | --- |
 | Desktop engine, all chunks | 82.6 s | 16.5 s |
 | Hosted player in Chrome, all chunks | 124 s (under Node) | 18.5 to 19.4 s |
+
+## Supply groups in 1.5.1.2, 14 December 2026
+
+War of Dots 1.5.1.2 (released on Steam at 11:26 UTC on 14 December 2026) changed how the core finds a side's supply groups, but its replays still say version 1.5.1. Before, a group was one of the side's outlines, with the outlines inside it cut out, and units and cities were tested as points against them: a pocket of enemy territory was a group of its own, and a city or unit in a corner the outline cuts off a cell fell outside its piece. Since 1.5.1.2 a group is a piece of the side's 4-connected grid cells, numbered in the order of its first cell (x-major), and a unit or city belongs to the piece that holds its cell, or to none when the cell is another side's. Pockets are no longer groups, and what lies in them belongs to no group.
+
+The engine finds groups the new way (`Territory::cell_groups`) for replays written from then on. It reads the time from the gzip header the game writes, which `parse_replay_bytes` puts in the replay's `recorded` field, so the rules follow when the replay was recorded. A match continued from a replay keeps the original's `recorded`, and new matches in the app are recorded now, so they play by the current rules. On the 16 replays recorded on the development machine since the update (1v1, world and free-for-alls of up to ten players, up to 29,762 frames), the engine had parted from the core as early as frame 572, which put many recorded orders on units it had already lost (10,801 in one six-player game). It now matches the installed core in every frame of all of them, and the 57 earlier replays play exactly as before.
+
+An order's first point is the unit's position in the issuing player's game. Comparing it with positions over the preceding 60 frames helps locate sustained drift. An isolated outlier can occur even when the simulation matches the installed core. In two free-for-alls, one player's orders matched the earlier rules better than the new ones. Different client versions could explain that difference.
+
+## Playback verification, 16 December 2026
+
+The same game version, 1.5.1, appears on both sides of the update. An explicit positive recording time takes precedence over the gzip time. Without either, the player preserves the earlier rules. Recompressing a 1.4.1 game cannot switch its rules, and matches made by More of Dots that explicitly saved a recording time retain it. Setup and continued games preserve the original time even when the browser rewrites the file.
+
+The regression test `playback_workers_use_the_recordings_supply_rules` checks both sides of the cutoff on a map with an isolated unit. It compares the desktop, single-threaded, split and hosted playback streams byte for byte. On two ten-player recordings, the number of orders more than three pixels away from their unit over 60 frames fell from 3,552 to 36 of 7,714 and from 6,926 to 16 of 12,094. Every one of these orders had a corresponding unit in the corrected playback stream. The first recording also matched the installed game core at 30-frame intervals through frame 28,215.

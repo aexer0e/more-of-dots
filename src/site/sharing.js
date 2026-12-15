@@ -121,7 +121,7 @@ export function replayTroops(record) {
   if (!troopRequests.has(record.id)) {
     const request = troopQueue.then(() => simulateTroops(record)).then(async (troops) => {
       const current = await getReplay(record.id);
-      if (current) await saveReplay({ ...current, troops });
+      if (current) await saveReplay({ ...current, troops, cellGroupsChecked: true });
       return troops;
     }).catch(() => null);
     troopRequests.set(record.id, request);

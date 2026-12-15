@@ -2,6 +2,9 @@
 // the same layout, so the checks must give the same answer everywhere.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { gzipSync, gunzipSync } from "node:zlib";
+import { mapReplay } from "../src/play/catalog.js";
+import { matchReplay, replayRoot } from "../src/play/replay-file.js";
 import { CITY, UNIT, UNIT_GAP, applyPlacements, canPlace, clump, placedRoot, regionAt, settle, setupLayout, setupState, standing } from "../src/play/setup.js";
 
 // A 200x100 map in 10-pixel cells: side 0 holds x < 100, side 1 the rest.
@@ -19,6 +22,26 @@ const terrain = (() => {
 const root = () => ({
   version: "1.4.1",
   map: { path: "assets/fahero_maps/map1.png", infantry: [[[20, 50], [50, 50]], [[170, 50]]], tanks: [[[80, 20]], []], cities: [[50, 80], [150, 80]], capitals: [0, 1] },
+});
+
+test("setup and continued games keep the supply rules of the original recording", async () => {
+  const recorded = 1797247561;
+  const packed = (version, time) => {
+    const bytes = gzipSync(JSON.stringify({ ...root(), version, recorded: time }));
+    bytes.writeUInt32LE(recorded, 4);
+    return bytes;
+  };
+  const save = async (replay) => JSON.parse(gunzipSync(await matchReplay({ replay, startFrame: 0, log: [], end: 30 })));
+  const game = packed("1.5.1", null);
+  assert.equal((await save(game)).recorded, recorded);
+  assert.equal((await save(packed("1.5.1", recorded - 1))).recorded, recorded - 1);
+  assert.equal((await save(packed("1.4.1"))).recorded, undefined);
+  const setup = await replayRoot(game);
+  const placed = placedRoot(setup, setupLayout(setup, regions));
+  assert.equal((await save(new TextEncoder().encode(JSON.stringify(placed)))).recorded, recorded);
+  const fresh = await replayRoot(mapReplay({ sides: 2, layout: root().map }));
+  assert.equal(fresh.version, "1.5.1");
+  assert.ok(fresh.recorded > 0);
 });
 
 test("the layout lists units in the engine's order and cities with their side", () => {

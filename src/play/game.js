@@ -27,6 +27,7 @@ import {
   stopOrders,
 } from "./orders.js";
 import { MatchSound } from "./sound.js";
+import { replayRoot } from "./replay-file.js";
 import { CITY, DEFAULT_SECONDS, TURNS_A_SECOND, UNIT, applyPlacements, clump, placedRoot, readRegions, settle, setupFog, setupLayout, setupState, standing } from "./setup.js";
 import { SpriteBatch, SpriteCache } from "./sprites.js";
 import { UnitLayer, FLIP, DARK, TWICE, HEALTH, MORALE } from "./gl-units.js";
@@ -1958,13 +1959,4 @@ const centroidOf = (points) => [points.reduce((sum, p) => sum + p[0], 0) / point
 /** A base64 PNG as an image. */
 async function mapBitmap(base64) {
   return createImageBitmap(await (await fetch(`data:image/png;base64,${base64}`)).blob());
-}
-
-/** A replay's JSON root, from plain or gzip bytes. */
-async function replayRoot(bytes) {
-  const text =
-    bytes[0] === 0x1f && bytes[1] === 0x8b
-      ? await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).text()
-      : new TextDecoder().decode(bytes);
-  return JSON.parse(text);
 }

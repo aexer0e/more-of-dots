@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseTroopStore, reduceTroops, troopCurves, troopLinesMarkup } from '../src/replays/troop-lines.ts';
+import { needsSupplyRefresh, parseTroopStore, reduceTroops, troopCurves, troopLinesMarkup } from '../src/replays/troop-lines.ts';
+
+test('only potentially stale 1.5.1 troop lines need a refresh, once', () => {
+  const record = { version: '1.5.1', added: Date.parse('2026-12-14T11:26:01Z') };
+  assert.equal(needsSupplyRefresh(record), true);
+  assert.equal(needsSupplyRefresh({ ...record, added: record.added - 1 }), false);
+  assert.equal(needsSupplyRefresh({ ...record, version: '1.4.1' }), false);
+  assert.equal(needsSupplyRefresh({ ...record, cellGroupsChecked: true }), false);
+});
 
 test('the store skips damaged lines and keeps the latest entry for a replay', () => {
   const lines = parseTroopStore('{"h":"a","s":[[1,2]]}\nnot json\n{"h":"b","s":[]}\n{"h":"a","s":[[3,4]]}\n{"h":"c","s":[[1');

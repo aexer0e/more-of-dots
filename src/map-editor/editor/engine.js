@@ -1222,7 +1222,8 @@ export class MockupMap {
       map.infantry = map.infantry.map((team) => { const s = shockIndexes(team.length); return team.filter((_, i) => !s.has(i)); });
     }
     const names = SIDE_LABELS.slice(0, this.teams).map((name) => [name]);
-    const root = { version: "1.4.1", mode: this.layers.shocks ? "experiment" : "1v1", map, end: 0, player_usernames: names };
+    // `recorded`: played now, so by the game's current rules.
+    const root = { version: "1.5.1", mode: this.layers.shocks ? "experiment" : this.teams > 2 ? "ffa" : "1v1", map, end: 0, player_usernames: names, recorded: Math.floor(Date.now() / 1000) };
     return new TextEncoder().encode(JSON.stringify(root));
   }
 

@@ -173,7 +173,15 @@ pub struct Replay {
     pub units: Vec<Unit>,
     pub orders: HashMap<i32, Vec<Order>>,
     pub productions: HashMap<i32, Vec<Production>>,
+    /// When the game wrote the replay, in Unix seconds: the replay's `recorded`
+    /// field, which `parse_replay_bytes` fills from the gzip header the game writes.
+    pub recorded: Option<u64>,
 }
+
+/// War of Dots 1.5.1.2 (released on Steam at 2026-12-14 11:26:01 UTC) still writes
+/// "1.5.1" into its replays, but finds supply groups from grid cells
+/// (`Replay::cell_groups`). Replays written from then on follow it.
+pub const CELL_GROUPS_SINCE: u64 = 1_797_247_561;
 
 /// The most colors a match has: free-for-alls take up to ten players since 1.5.1.
 pub const MAX_SIDES: usize = 10;
@@ -240,6 +248,18 @@ impl Replay {
         version_below(&self.version, [1, 2, 23, -1]) == Some(true)
     }
 
+    /// Whether supply groups are the side's pieces of grid cells, as since 1.5.1.2,
+    /// rather than its outlines (`Territory::cell_groups`).
+    pub fn cell_groups(&self) -> bool {
+        match parse_version(&self.version) {
+            // The game kept writing 1.5.1. More of Dots also saved new matches
+            // as 1.4.1 with an explicit recording time.
+            Some([1, 5, 1, -1] | [1, 4, 1, -1]) => self.recorded.is_some_and(|time| time >= CELL_GROUPS_SINCE),
+            Some(version) => version >= [1, 5, 1, 2],
+            None => false,
+        }
+    }
+
     pub fn roll_production_before_block(&self) -> bool {
         self.legacy_production && version_below(&self.version, [1, 3, -1, -1]) == Some(false)
     }
@@ -251,7 +271,9 @@ impl Replay {
     }
 
     pub fn simulation_profile(&self) -> &'static str {
-        if self.legacy_production {
+        if self.cell_groups() {
+            "wod-1.5.1.2-cell-groups"
+        } else if self.legacy_production {
             "wod-legacy-mixed-v1"
         } else {
             "wod-1.4.1-ea9225cf"
@@ -447,6 +469,7 @@ impl Replay {
             units,
             orders,
             productions,
+            recorded: root.get("recorded").and_then(Value::as_f64).filter(|time| time.is_finite() && *time > 0.0).map(|time| time as u64),
         })
     }
 }
@@ -572,7 +595,23 @@ pub fn parse_replay_bytes(bytes: &[u8]) -> Result<Value, String> {
     } else {
         bytes
     };
-    serde_json::from_slice(data).map_err(|e| format!("The replay is not valid JSON: {e}"))
+    let mut root: Value = serde_json::from_slice(data).map_err(|e| format!("The replay is not valid JSON: {e}"))?;
+    // Only 1.5.1 needs the gzip time to tell its builds apart. Recompressing a
+    // replay of an earlier game must not change how it plays.
+    if text(&root, "version") == Some("1.5.1") && number(&root, "recorded").is_none_or(|time| time <= 0.0) {
+        if let Some(time) = gzip_time(bytes) {
+            root["recorded"] = Value::from(time);
+        }
+    }
+    Ok(root)
+}
+
+/// The time a gzip file was written (its header's MTIME), when it gives one.
+pub fn gzip_time(bytes: &[u8]) -> Option<u32> {
+    if bytes.len() < 10 || bytes[0] != 0x1f || bytes[1] != 0x8b {
+        return None;
+    }
+    Some(u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]])).filter(|&time| time != 0)
 }
 
 /// int.TryParse with NumberStyles.Integer: surrounding white space and a sign.

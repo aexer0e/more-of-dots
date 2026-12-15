@@ -94,6 +94,9 @@ pub struct Territory {
     /// Each side's polygons within each of its polygons, for the outlines of the
     /// version given (`prepare_groups`).
     nesting: Vec<(Option<u64>, Vec<contours::Indexed>, Vec<Vec<usize>>)>,
+    /// How supply groups are found (`grid_groups_of`): from the side's grid cells
+    /// (`true`), or from its outlines (`false`).
+    pub cell_groups: bool,
     pub width: usize,
     pub height: usize,
     side_count: usize,
@@ -246,6 +249,7 @@ impl Territory {
             owner_best: Vec::new(),
             owner_sides: Vec::new(),
             nesting: vec![(None, Vec::new(), Vec::new()); side_count],
+            cell_groups: false,
         }
     }
 
@@ -662,6 +666,9 @@ impl Territory {
     }
 
     pub fn grid_groups_of(&mut self, units: &[(usize, usize, Vec2)], cities: &[Vec2]) -> (Vec<Vec<Vec<usize>>>, Vec<Vec<Vec<i32>>>) {
+        if self.cell_groups {
+            return self.cell_groups_of(units, cities);
+        }
         let side_count = self.side_count;
         self.prepare_groups();
         let (contours, city_colors, influence_units, nesting) = (&self.contours, &self.city_colors, &self.influence_units, &self.nesting);
@@ -691,6 +698,82 @@ impl Territory {
         #[cfg(target_arch = "wasm32")]
         let groups: Vec<_> = (0..side_count).map(group).collect();
         let (dots, city_groups): (Vec<_>, Vec<_>) = groups.into_iter().unzip();
+        (dots, city_groups)
+    }
+
+    /// The groups as the game finds them since 1.5.1.2 (14 December 2026):
+    /// each side's pieces of 4-connected grid cells, in the order of their first cell
+    /// (x-major), and a unit or city in the piece that holds its cell. A unit or city
+    /// on another side's cell is in no group. Before, the game took the side's
+    /// outlines, cut out the outlines within them, and tested points against them:
+    /// holes in the territory were groups of their own, and a point in a corner the
+    /// outline cuts off a cell fell outside its piece.
+    fn cell_groups_of(&self, units: &[(usize, usize, Vec2)], cities: &[Vec2]) -> (Vec<Vec<Vec<usize>>>, Vec<Vec<Vec<i32>>>) {
+        let side_count = self.side_count;
+        let mut dots: Vec<Vec<Vec<usize>>> = vec![Vec::new(); side_count];
+        let mut city_groups: Vec<Vec<Vec<i32>>> = vec![Vec::new(); side_count];
+        let Some(regions) = self.regions.as_ref() else {
+            return (dots, city_groups);
+        };
+        let (width, height) = (self.width, self.height);
+        // Each cell's piece, numbered per side in the order pieces are first met.
+        let mut piece = vec![u32::MAX; width * height];
+        let mut stack = Vec::new();
+        for start in 0..width * height {
+            if piece[start] != u32::MAX {
+                continue;
+            }
+            let side = regions[start] as usize;
+            if side >= side_count {
+                continue;
+            }
+            let number = dots[side].len() as u32;
+            dots[side].push(Vec::new());
+            city_groups[side].push(Vec::new());
+            piece[start] = number;
+            stack.push(start);
+            while let Some(cell) = stack.pop() {
+                let (x, y) = (cell / height, cell % height);
+                let mut visit = |next: usize| {
+                    if piece[next] == u32::MAX && regions[next] as usize == side {
+                        piece[next] = number;
+                        stack.push(next);
+                    }
+                };
+                if x > 0 {
+                    visit(cell - height);
+                }
+                if x + 1 < width {
+                    visit(cell + height);
+                }
+                if y > 0 {
+                    visit(cell - 1);
+                }
+                if y + 1 < height {
+                    visit(cell + 1);
+                }
+            }
+        }
+        let cell_at = |p: Vec2| -> usize {
+            let x = (trunc_i32(p.x / 10.0).max(0) as usize).min(width - 1);
+            let y = (trunc_i32(p.y / 10.0).max(0) as usize).min(height - 1);
+            x * height + y
+        };
+        for &(id, owner, position) in units {
+            if !self.influence_units.get(id).copied().unwrap_or(false) || owner >= side_count {
+                continue;
+            }
+            let cell = cell_at(position);
+            if regions[cell] as usize == owner {
+                dots[owner][piece[cell] as usize].push(id);
+            }
+        }
+        for (city, &side) in self.city_colors.iter().enumerate() {
+            let cell = cell_at(cities[city]);
+            if side < side_count && regions[cell] as usize == side {
+                city_groups[side][piece[cell] as usize].push(city as i32);
+            }
+        }
         (dots, city_groups)
     }
 }

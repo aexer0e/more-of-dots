@@ -4,6 +4,13 @@ export type TroopSides = number[][];
 
 const SIZE = 1000;
 
+// The site cached results from before the 1.5.1.2 supply fix. A replay already
+// in the library before the update cannot be affected. For later imports, let
+// the engine decide from the original file when recomputing the lines once.
+export function needsSupplyRefresh(record: { version?: string; added?: number; cellGroupsChecked?: boolean }): boolean {
+  return record.version === "1.5.1" && (record.added ?? 0) >= 1797247561000 && !record.cellGroupsChecked;
+}
+
 /** Reads the host's store: one `{"h":hash,"s":sides}` per line. A damaged line is skipped. */
 export function parseTroopStore(text: string): Map<string, TroopSides> {
   const lines = new Map<string, TroopSides>();

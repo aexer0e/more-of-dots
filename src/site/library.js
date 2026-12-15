@@ -3,6 +3,7 @@
 // stops sharing it. A replay is stored once, under the start of its SHA-256, with
 // the details the home page shows so the list never has to open the files.
 import { matchType } from "../replays/filters";
+import { needsSupplyRefresh } from "../replays/troop-lines";
 const DATABASE = "wod-replays",
   STORE = "replays";
 
@@ -26,8 +27,20 @@ async function run(mode, action) {
   });
 }
 
-export const listReplays = () => run("readonly", (store) => store.getAll());
-export const getReplay = (id) => run("readonly", (store) => store.get(id));
+// Keep the replay and its sharing token. Only the lines and preview need to be
+// regenerated when this browser next shows the replay.
+function currentRecord(record) {
+  if (record && needsSupplyRefresh(record)) {
+    delete record.troops;
+    if (record.shared) {
+      delete record.shared.troops;
+      delete record.shared.card;
+    }
+  }
+  return record;
+}
+export const listReplays = () => run("readonly", (store) => store.getAll()).then((records) => records.map(currentRecord));
+export const getReplay = (id) => run("readonly", (store) => store.get(id)).then(currentRecord);
 export const removeReplay = (id) => run("readwrite", (store) => store.delete(id));
 export const saveReplay = (record) => run("readwrite", (store) => store.put(record));
 

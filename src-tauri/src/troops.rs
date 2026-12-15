@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use replay_sim::replay::{gzip_time, CELL_GROUPS_SINCE};
+use std::collections::HashMap;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -16,6 +18,10 @@ use tauri::AppHandle;
 
 const CACHE: &str = "replay-troops";
 const STORE: &str = "lines.jsonl";
+/// Written once the store has dropped the lines an earlier engine made for
+/// replays written since War of Dots 1.5.1.2, which finds supply groups
+/// differently: those replays are simulated again, and every other line is kept.
+const CELL_GROUPS_DONE: &str = "cell-groups.done";
 /// Points kept per side, enough for a smooth line across a card.
 const POINTS: usize = 30;
 /// Replays simulated at once, so the library stays responsive.
@@ -103,11 +109,60 @@ fn troop_lines(app: &AppHandle, store: &Path, replay: &Path) -> Result<Vec<Vec<u
     Ok(sides)
 }
 
+/// Whether the replay with this hash was written since 1.5.1.2, from the gzip
+/// header of its backup. Replays without a backup or a header time are kept.
+fn written_since_cell_groups(backups: &HashMap<String, PathBuf>, hash: &str) -> bool {
+    let Some(path) = backups.get(&hash.to_ascii_lowercase()) else { return false };
+    let mut header = [0u8; 10];
+    let read = fs::File::open(path).and_then(|mut file| file.read_exact(&mut header));
+    read.is_ok() && gzip_time(&header).is_some_and(|time| u64::from(time) >= CELL_GROUPS_SINCE)
+}
+
+/// Drops, once, the stored lines of replays written since 1.5.1.2 (see
+/// `CELL_GROUPS_DONE`), finding each replay by its hash among the backups.
+fn drop_cell_group_lines(folder: &Path, backup_dir: &Path) -> Result<(), String> {
+    let done = folder.join(CELL_GROUPS_DONE);
+    if done.exists() {
+        return Ok(());
+    }
+    let store = folder.join(STORE);
+    let _guard = STORE_WRITE.lock().map_err(|error| error.to_string())?;
+    if let Ok(text) = fs::read_to_string(&store) {
+        let backups: HashMap<String, PathBuf> = fs::read_dir(backup_dir)
+            .map_err(|error| error.to_string())?
+            .flatten()
+            .map(|entry| entry.path())
+            .filter_map(|path| Some((path.file_stem()?.to_str()?.to_ascii_lowercase(), path)))
+            .collect();
+        let mut kept = String::with_capacity(text.len());
+        let mut dropped = 0;
+        for line in text.lines() {
+            let hash = serde_json::from_str::<serde_json::Value>(line).ok().and_then(|value| value["h"].as_str().map(str::to_string));
+            if hash.is_some_and(|hash| written_since_cell_groups(&backups, &hash)) {
+                dropped += 1;
+                continue;
+            }
+            kept.push_str(line);
+            kept.push('\n');
+        }
+        if dropped > 0 {
+            let temporary = folder.join(format!("{STORE}.tmp"));
+            fs::write(&temporary, kept).map_err(|error| error.to_string())?;
+            fs::rename(&temporary, &store).map_err(|error| error.to_string())?;
+        }
+    }
+    fs::write(done, "").map_err(|error| error.to_string())
+}
+
 /// Every stored line, as the file's own text for the library to parse.
 #[tauri::command]
 pub async fn replay_troop_store(app: AppHandle) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let store = crate::media_cache_dir(&app, CACHE)?.join(STORE);
+        let folder = crate::media_cache_dir(&app, CACHE)?;
+        if let Err(error) = crate::replay_backup_dir(&app).and_then(|backups| drop_cell_group_lines(&folder, &backups)) {
+            eprintln!("Could not drop troop lines of 1.5.1.2 replays: {error}");
+        }
+        let store = folder.join(STORE);
         match fs::read_to_string(store) {
             Ok(text) => Ok(text),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
@@ -168,5 +223,30 @@ mod tests {
         append_to_store(&store, "a", &[vec![1, 2], vec![3, 4]]).unwrap();
         append_to_store(&store, "b", &[]).unwrap();
         assert_eq!(fs::read_to_string(&store).unwrap(), "{\"h\":\"a\",\"s\":[[1,2],[3,4]]}\n{\"h\":\"b\",\"s\":[]}\n");
+    }
+
+    #[test]
+    fn only_lines_of_replays_written_since_1_5_1_2_are_dropped_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let backups = tempfile::tempdir().unwrap();
+        let gzip_at = |time: u32| {
+            let mut bytes = vec![0x1f, 0x8b, 8, 0];
+            bytes.extend_from_slice(&time.to_le_bytes());
+            bytes.extend_from_slice(&[0, 255]);
+            bytes
+        };
+        fs::write(backups.path().join("OLD.rep"), gzip_at(CELL_GROUPS_SINCE as u32 - 1)).unwrap();
+        fs::write(backups.path().join("new.rep"), gzip_at(CELL_GROUPS_SINCE as u32)).unwrap();
+        let store = folder.path().join(STORE);
+        for hash in ["old", "new", "missing"] {
+            append_to_store(&store, hash, &[vec![1]]).unwrap();
+        }
+        drop_cell_group_lines(folder.path(), backups.path()).unwrap();
+        let kept = "{\"h\":\"old\",\"s\":[[1]]}\n{\"h\":\"missing\",\"s\":[[1]]}\n";
+        assert_eq!(fs::read_to_string(&store).unwrap(), kept);
+        // Lines made again afterwards stay.
+        append_to_store(&store, "new", &[vec![2]]).unwrap();
+        drop_cell_group_lines(folder.path(), backups.path()).unwrap();
+        assert!(fs::read_to_string(&store).unwrap().ends_with("{\"h\":\"new\",\"s\":[[2]]}\n"));
     }
 }

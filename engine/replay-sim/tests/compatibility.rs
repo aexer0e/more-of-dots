@@ -933,10 +933,36 @@ fn chunks_are_the_same_with_threads_in_turn_and_split() {
         orders.insert((6 + i).to_string(), json!([[950, 300 + 60 * i], [500, 330 + 60 * i]]));
     }
     root["10"] = Value::Object(orders);
+    check_chunk_writers(&root);
+}
+
+#[test]
+fn playback_workers_use_the_recordings_supply_rules() {
+    // Blue's second unit holds an island surrounded by red. The old engine
+    // counted the hole as a second red supply group. This changes the economy
+    // in the actual frame stream even though the deployment is identical.
+    let mut root = fixture();
+    root["version"] = json!("1.5.1");
+    root["map"]["infantry"] = json!([[[100, 450], [1380, 320]], [[1500, 450]]]);
+    // After the first payment, march the units into contact across chunk boundaries.
+    root["10"] = json!({"1": [[1380, 320], [1500, 450]], "2": [[1500, 450], [1380, 320]]});
+    root["end"] = json!(900);
+    let cutoff = replay_sim::replay::CELL_GROUPS_SINCE;
+    for (time, groups) in [(cutoff - 1, 2), (cutoff, 1)] {
+        root["recorded"] = json!(time);
+        let mut sim = Simulator::new(read(&root));
+        sim.live_tick(0);
+        sim.live_tick(1);
+        assert_eq!(sim.economy.city_groups[1].len(), groups);
+        check_chunk_writers(&root);
+    }
+}
+
+fn check_chunk_writers(root: &Value) {
     let options = RunOptions { max_frame: None, sample_every: 1, sample_from: 0, no_combat: false, render_state: true };
     let labels = |text: &str, _side: usize| json!({ "text": text });
     let write = |how: fn(&mut Simulator, &RunOptions, &output::LabelRenderer, &mut dyn Write) -> std::io::Result<u64>| {
-        let mut sim = Simulator::new(read(&root));
+        let mut sim = Simulator::new(read(root));
         let mut bytes = Vec::new();
         how(&mut sim, &options, &labels, &mut bytes).unwrap();
         bytes
@@ -951,7 +977,7 @@ fn chunks_are_the_same_with_threads_in_turn_and_split() {
     // The territory kept by a host, as another worker does: its states are added
     // where the chunks are finished, at times their chunks wait for them.
     let host = std::rc::Rc::new(std::cell::RefCell::new((output::TerritoryHost::default(), Vec::<u8>::new())));
-    let mut sim = Simulator::new(read(&root));
+    let mut sim = Simulator::new(read(root));
     let (send_host, ask_host) = (host.clone(), host.clone());
     let remote = output::HostedTerritory::new(
         &sim,

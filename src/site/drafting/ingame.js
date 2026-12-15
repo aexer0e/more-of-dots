@@ -69,8 +69,8 @@ function fill(ctx, fills) {
 const views = new Map();
 /**
  * The map of `entry` (model.js: ffaMaps, readUpload) as the game draws it:
- * `{ mapSize, contours, centres, units, draw(width, fills, zoom) → canvas, sideAt([x, y]) }`:
- * each side's territory, where its name goes and how many units it has.
+ * `{ mapSize, contours, centres, units, cities, troops, draw(width, fills, zoom) → canvas, sideAt([x, y]) }`:
+ * each side's territory, where its name goes, and how many units, cities and troops it has.
  */
 export function ingameView(entry) {
   if (!views.has(entry.key)) {
@@ -108,11 +108,22 @@ export function ingameView(entry) {
         const capital = capitals.find((position) => sideAt(position) === side);
         return capital ?? [list.reduce((sum, p) => sum + p[0], 0) / list.length, list.reduce((sum, p) => sum + p[1], 0) / list.length];
       });
+      // What each side starts with, as the game counts it: the cities it holds, and its
+      // troops. Troops are the game's strength (each unit's health added up, as
+      // engine/replay-sim/src/sim.rs counts it) in hundreds, as its Troops line shows them.
+      // Units are counted at full health, as the match starts: the frame drawn here comes
+      // after a few ticks, in which some lose a little.
+      const cities = contours.map(() => 0);
+      for (const city of game.state?.core?.cities ?? []) if (cities[city.color] !== undefined) cities[city.color]++;
+      const troops = contours.map(() => 0);
+      for (const dot of game.state?.dots ?? []) if (dot.health > 0 && troops[dot.color] !== undefined) troops[dot.color] += Math.trunc(dot.max_health ?? dot.health) * 100;
       return {
         mapSize: game.mapSize,
         contours,
         centres,
         units: units.map((list) => list.length),
+        cities,
+        troops,
         /** Draws the map `width` pixels wide; `zoom` is the player's view (src/player/view.js). */
         draw(width, fills, zoom = { zoom: 1, x: 0, y: 0 }) {
           game.width = Math.max(1, Math.round(width));

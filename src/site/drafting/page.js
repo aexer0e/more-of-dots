@@ -180,25 +180,36 @@ function roster() {
       const t = sides[colour];
       return `<li style="--side:${SIDE_HEX[colour]}${t === null ? "" : `;--team:${TEAMS[t].colour}`}"${t === null ? "" : ` class="on-team"`}>
         <span class="dr-dot" title="${SIDE_LABELS[colour]}"></span>
-        <input type="text" data-name="${colour}" value="${escape(state.draft.names[colour])}" placeholder="${SIDE_LABELS[colour]}" maxlength="24" aria-label="${SIDE_LABELS[colour]} player" spellcheck="false" autocomplete="off">
+        <span class="dr-player">
+          <input type="text" data-name="${colour}" value="${escape(state.draft.names[colour])}" placeholder="${SIDE_LABELS[colour]}" maxlength="24" aria-label="${SIDE_LABELS[colour]} player" spellcheck="false" autocomplete="off">
+          ${state.view ? `<span class="dr-stats">${statsText(state.view.cities[colour], state.view.troops[colour])}</span>` : ""}
+        </span>
         <button type="button" class="dr-team-tag" data-cycle="${colour}" title="Change ${escape(nameOf(colour))}'s team">${t === null ? "None" : TEAMS[t].label}</button>
       </li>`;
     }).join("")}</ol></section>`;
 }
 
-/// The two teams as they stand, under the players.
+const count = (value) => value.toLocaleString("en-US");
+/// "6 cities · 2,400 troops": what a player or team starts with.
+const statsText = (cities, troops) => `${count(cities)} ${cities === 1 ? "city" : "cities"} · ${count(troops)} troops`;
+
+/// The two teams as they stand, under the players: who is on each, and what they
+/// start with together.
 function teamsPanel() {
   const sides = state.draft.sides;
   const any = sides.some((t) => t !== null);
+  const view = state.view;
+  const members = [0, 1].map((t) => playing().filter((c) => sides[c] === t));
+  const total = (t, list) => members[t].reduce((sum, c) => sum + (list?.[c] ?? 0), 0);
   return `<section class="dr-panel" aria-label="Teams">
     <header><h2>Teams</h2><button type="button" class="dr-link" data-act="clear"${any ? "" : " disabled"}>Clear</button></header>
-    ${[0, 1].map((t) => {
-      const members = playing().filter((c) => sides[c] === t);
-      return `<div class="dr-team" style="--team:${TEAMS[t].colour}">
-        <div class="dr-team-head"><span class="dr-team-mark"></span><b>${TEAMS[t].name}</b><span class="dr-faint">${members.length} of ${Math.ceil(playing().length / 2)}</span></div>
-        ${members.length ? `<div class="dr-team-members">${members.map(chip).join("")}</div>` : '<p class="dr-faint dr-team-empty">No players yet</p>'}
-      </div>`;
-    }).join("")}</section>`;
+    ${[0, 1].map((t) => `<div class="dr-team" style="--team:${TEAMS[t].colour}">
+        <div class="dr-team-head"><span class="dr-team-mark"></span><b>${TEAMS[t].name}</b><span class="dr-faint">${members[t].length} of ${Math.ceil(playing().length / 2)}</span></div>
+        ${members[t].length
+          ? `${view ? `<p class="dr-team-stats">${statsText(total(t, view.cities), total(t, view.troops))}</p>` : ""}<div class="dr-team-members">${members[t].map(chip).join("")}</div>`
+          : '<p class="dr-faint dr-team-empty">No players yet</p>'}
+      </div>`).join("")}
+  </section>`;
 }
 
 // The map picker, as the map editor of More of Dots adds maps: a tab for the maps of

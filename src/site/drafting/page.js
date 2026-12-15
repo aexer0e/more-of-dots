@@ -9,6 +9,7 @@ import { drawMiniDot, usesDots } from "../../shared/unit-art.js";
 import { SIDE_HEX, SIDE_LABELS } from "../../shared/sides.js";
 import { COLOURS, FFA_SIZES, emptyDraft, ffaMaps, forgetUpload, keepUpload, lastMap, loadDraft, mapLayout, readUpload, saveDraft, savedUploads } from "./model.js";
 import { ingameView } from "./ingame.js";
+import { tankImage, tankNames } from "./tanks.js";
 import { zoomView } from "../../player/view.js";
 
 const escape = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -173,7 +174,7 @@ function board() {
     : `<p class="empty">${escape(state.error ?? "Drawing the map as the game shows it.")}</p>`;
   const outlined = usesDots(state.view?.units.length);
   return `<div class="dr-board${outlined ? " outlined" : ""}"><aside class="dr-side">${roster()}${teamsPanel()}</aside><div class="dr-map">${map}
-    ${state.view ? `<p class="dr-hint">${outlined ? "White centres mark heavy units. " : ""}Click a player's land to put them on Blue, then Red, then no team. Click a name to rename the player. Scroll to zoom and drag to move the map.</p>` : ""}</div></div>`;
+    ${state.view ? `<p class="dr-hint">Click a player's land to put them on Blue, then Red, then no team. Click a name to rename the player. Scroll to zoom and drag to move the map.</p>` : ""}</div></div>`;
 }
 
 // The ten colours: their names, and each one's team, which a click on its tag changes.
@@ -363,6 +364,7 @@ async function drawThumb(canvas) {
   if (!entry) return;
   try {
     const layout = await mapLayout(entry);
+    const tanks = await Promise.all(layout.tanks.map((points, side) => points.length ? tankImage(tankNames[side]) : null));
     if (!canvas.isConnected) return;
     const ctx = canvas.getContext("2d");
     const scale = canvas.width / layout.world[0], outlined = usesDots(layout.sides);
@@ -373,7 +375,7 @@ async function drawThumb(canvas) {
         if (outlined) drawMiniDot(ctx, side, x * scale, y * scale, false);
         else ctx.fillRect(x * scale - 1.5, y * scale - 1.5, 3, 3);
       }
-      for (const [x, y] of layout.tanks[side]) drawMiniDot(ctx, side, x * scale, y * scale, true);
+      for (const [x, y] of layout.tanks[side]) ctx.drawImage(tanks[side], x * scale - 3.5, y * scale - 3.5, 7, 7);
     }
   } catch {
     canvas.closest(".dr-thumb")?.setAttribute("data-failed", "");

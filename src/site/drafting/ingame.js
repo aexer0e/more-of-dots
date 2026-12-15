@@ -4,6 +4,7 @@
 // team's land between the terrain and everything drawn on it.
 import { Game } from "../../play/game.js";
 import { mapBytes } from "./model.js";
+import { draftImage, tankImage, tankNames } from "./tanks.js";
 
 const base = new URL(import.meta.env.BASE_URL, document.baseURI).href;
 
@@ -19,7 +20,10 @@ class Still extends Game {
       drawWorld = renderer.drawWorld.bind(renderer),
       drawLocal = renderer.drawLocal.bind(renderer);
     // The shading goes in right after the terrain, under the lines, cities and units.
-    renderer.drawWorld = (ctx, draw, view) => (draw.type === "shade" ? fill(ctx, draw.fills) : drawWorld(ctx, draw, view));
+    renderer.drawWorld = (ctx, draw, view) => {
+      if (draw.type === "shade") return fill(ctx, draw.fills);
+      drawWorld(ctx, draw.type === "image" ? draftImage(draw) : draw, view);
+    };
     renderer.drawLocal = () => {
       const at = renderer.draws.findIndex((draw) => draw.type === "image" && draw.name === "map");
       if (this.shade.length) renderer.draws.splice(at + 1, 0, { type: "shade", fills: this.shade });
@@ -82,6 +86,11 @@ export function ingameView(entry) {
       for (let tick = 0; tick < 30 && !game.state?.render?.contours?.length; tick++) await game.step();
       // Stopped at the start: no clock, no worker.
       game.destroy();
+      // Play already loaded the first four colours. Only fetch missing tanks.
+      const tanks = new Set(game.state.dots.filter((dot) => dot.type === "tank").map((dot) => tankNames[dot.color]));
+      await Promise.all([...tanks].map(async (name) => {
+        if (!game.renderer.sources.has(name)) game.renderer.texture(name, await tankImage(name));
+      }));
       // Drawn on the page, as a map of the game's own size is drawn.
       game.reuse = undefined;
       game.paintCache = null;

@@ -5,6 +5,7 @@ import { decodePng } from './recolor-sides.mjs';
 import { zoomView } from '../src/player/view.js';
 import { frontLines } from '../src/player/frontline.js';
 import { SIDE_NAMES, SIDE_RGB } from '../src/shared/sides.js';
+import { draftImage, tankNames } from '../src/site/drafting/tanks.js';
 import { battlefieldArt, frameUsesDots, startingSprite, unitArt, unitLayer, unitSize, unitSprite, usesDots } from '../src/shared/unit-art.js';
 
 test('Draft keeps only borders shared by opposing teams and preserves the unfiltered map', () => {
@@ -44,6 +45,21 @@ test('5P through 10P distinguish heavies on cards, in frames, at sea and while f
         }
       }
     }
+  }
+});
+
+test('Drafting uses the in-game tank in every colour and preserves facing and light units', () => {
+  for (const [side, colour] of SIDE_NAMES.entries()) {
+    const draw = { name: startingSprite(10, side, 'tank'), position: [57, 90], direction: [0, 1], size: [30, 30] };
+    const tank = draftImage(draw);
+    assert.deepEqual(tank, { ...draw, name: `${colour}_tank_100`, size: [24, 24] });
+    assert.equal(tank.name, tankNames[side]);
+    const { width, height, pixels } = decodePng(readFileSync(new URL(`../public/player-assets/${tank.name}.png`, import.meta.url)));
+    const centre = (height / 2 * width + width / 2) * 4;
+    assert.notDeepEqual([...pixels.subarray(centre, centre + 3)], [255, 255, 255]);
+    const light = { ...draw, name: startingSprite(10, side, 'infantry') };
+    assert.equal(draftImage(light), light);
+    assert.equal(draftImage(tank), tank);
   }
 });
 

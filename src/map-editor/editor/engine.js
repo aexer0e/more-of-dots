@@ -11,6 +11,7 @@
 // Coordinates are the game's: a 960 x 540 terrain image is played at 1600 x 900,
 // any other size at 1920 x 1080 (engine/replay-sim/src/replay.rs).
 import { SIDE_LABELS, SIDE_NAMES } from "../../shared/sides.js";
+import { dotNames, startingSprite } from "../../shared/unit-art.js";
 import { Game } from "../../play/game.js";
 import { prepareMap } from "../../player/map.js";
 import { startingTerritory, shockIndexes } from "../lib/preview";
@@ -62,7 +63,7 @@ class Painter extends Game {
     this.overlay = null;
   }
   async boot() {
-    const names = ["capital", "city_icon"];
+    const names = ["capital", "city_icon", ...dotNames];
     for (const color of COLORS) names.push(`${color}_flag`, `${color}_infantry_100`, `${color}_tank_100`, `${color}_motorised_100`);
     await Promise.all(names.map(async (name) => this.renderer.texture(name, await bitmap(`${this.base}player-assets/${name}.png`))));
   }
@@ -296,6 +297,7 @@ export class MockupMap {
 
   rebuild({ terrain = true } = {}) {
     if (terrain) this.painter.renderer.texture("map", this.surface());
+    this.painter.sides = this.teams;
     this.painter.state = this.frame();
     this.painter.selected = new Set(this.refs.map((ref, id) => (this.isSelected(ref) ? id : -1)).filter((id) => id >= 0));
     this.draw();
@@ -626,6 +628,7 @@ export class MockupMap {
     this.model = snapshot.model;
     this.selection = [];
     this.flush();
+    this.hooks.selection?.(this);
   }
   record() {
     this.version++;
@@ -675,6 +678,7 @@ export class MockupMap {
     this.team = Math.min(this.team, count - 1);
     this.selection = [];
     this.rebuild({ terrain: false });
+    this.hooks.selection?.(this);
   }
   swapColors() { [this.front, this.back] = [this.back, this.front]; this.hooks.colors?.(this); this.draw(); }
   resetColors() { this.front = TERRAIN[1][1]; this.back = TERRAIN[0][1]; this.hooks.colors?.(this); this.draw(); }
@@ -1113,7 +1117,7 @@ export class MockupMap {
       this.mirrors(hover).forEach((p, copy) => {
         const team = this.mirrorTeam(this.team, copy);
         const type = tool === "infantry" && this.layers.shocks && this.nextIsShock(team) ? "motorised" : tool;
-        const sprite = painter.renderer.sources.get(`${COLORS[team]}_${type}_100`);
+        const sprite = painter.renderer.sources.get(startingSprite(this.teams, team, type));
         const [x, y] = toCanvas(p);
         context.globalAlpha = 0.7;
         if (sprite) context.drawImage(sprite, x - 12 * unit, y - 12 * unit, 24 * unit, 24 * unit);

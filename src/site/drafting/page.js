@@ -5,6 +5,7 @@
 // Names are set in the list beside the map, or by clicking a name on the map. The wheel
 // zooms the map as the replay player zooms it, and dragging moves it.
 import "./drafting.css";
+import { drawMiniDot, usesDots } from "../../shared/unit-art.js";
 import { SIDE_HEX, SIDE_LABELS } from "../../shared/sides.js";
 import { COLOURS, FFA_SIZES, emptyDraft, ffaMaps, forgetUpload, keepUpload, lastMap, loadDraft, mapLayout, readUpload, saveDraft, savedUploads } from "./model.js";
 import { ingameView } from "./ingame.js";
@@ -30,7 +31,7 @@ export function mount(target) {
   element = target;
   // `lists`: the maps of each free-for-all size, by size, once loaded; `tab`: the map
   // picker's tab, a size or "file".
-  state = { started: false, lists: {}, uploads: [], tab: 10, uploadError: null, uploading: false, entry: null, entryTab: 10, view: null, error: null, draft: emptyDraft(), hover: null, picking: false, editing: null, labels: [], zoom: { zoom: 1, x: 0, y: 0 }, drag: null, dragged: false };
+  state = { started: false, lists: {}, uploads: [], tab: 10, uploadError: null, uploading: false, entry: null, entryTab: 10, view: null, error: null, draft: emptyDraft(), opposingOnly: false, hover: null, picking: false, editing: null, labels: [], zoom: { zoom: 1, x: 0, y: 0 }, drag: null, dragged: false };
   element.addEventListener("click", onClick);
   element.addEventListener("input", onInput);
   element.addEventListener("pointermove", onPointer);
@@ -150,6 +151,10 @@ function page() {
         ${entry?.picture ? `<img src="${escape(entry.picture)}" alt="">` : `<span class="dr-map-blank">${ICONS.map}</span>`}
         <span><small>Map</small><b>${escape(entry?.label ?? (started ? "Choose a map" : "Loading maps"))}</b></span>
       </button>
+      <button type="button" class="dr-borders" role="switch" aria-checked="${state.opposingOnly}" data-act="opposing-borders"
+        title="Hide borders between teammates and around unassigned players"${state.view ? "" : " disabled"}>
+        Only show borders between opposing teams
+      </button>
     </div>`;
   let body;
   if (!started) body = '<p class="empty">Loading the maps of shared replays.</p>';
@@ -166,8 +171,8 @@ function board() {
        ${editing !== null ? `<input type="text" class="dr-label-edit" data-name="${editing}" data-inline value="${escape(state.draft.names[editing])}" placeholder="${SIDE_LABELS[editing]}" maxlength="24" aria-label="${SIDE_LABELS[editing]} player" spellcheck="false" autocomplete="off" style="--side:${SIDE_HEX[editing]}">` : ""}
 `
     : `<p class="empty">${escape(state.error ?? "Drawing the map as the game shows it.")}</p>`;
-  return `<div class="dr-board"><aside class="dr-side">${roster()}${teamsPanel()}</aside><div class="dr-map">${map}</div></div>
-    ${state.view ? `<p class="dr-hint">Click a player's land to put them on Blue, then Red, then no team. Click a name to rename the player. Scroll to zoom and drag to move the map.</p>` : ""}`;
+  return `<div class="dr-board${usesDots(state.view?.units.length) ? " outlined" : ""}"><aside class="dr-side">${roster()}${teamsPanel()}</aside><div class="dr-map">${map}
+    ${state.view ? `<p class="dr-hint">Click a player's land to put them on Blue, then Red, then no team. Click a name to rename the player. Scroll to zoom and drag to move the map.</p>` : ""}</div></div>`;
 }
 
 // The ten colours: their names, and each one's team, which a click on its tag changes.
@@ -299,7 +304,7 @@ function drawMap(canvas) {
     fills.push({ polygons: view.contours[state.hover], color: next === null ? "rgba(0, 0, 0, 0.28)" : TEAMS[next].hover });
   }
   const ctx = canvas.getContext("2d");
-  ctx.drawImage(view.draw(canvas.width, fills, state.zoom), 0, 0);
+  ctx.drawImage(view.draw(canvas.width, fills, state.zoom, state.opposingOnly ? state.draft.sides : null), 0, 0);
   const reset = canvas.parentElement.querySelector(".dr-zoom-reset");
   if (reset) reset.hidden = state.zoom.zoom <= 1;
 
@@ -359,11 +364,14 @@ async function drawThumb(canvas) {
     const layout = await mapLayout(entry);
     if (!canvas.isConnected) return;
     const ctx = canvas.getContext("2d");
-    const scale = canvas.width / layout.world[0];
+    const scale = canvas.width / layout.world[0], outlined = usesDots(layout.sides);
     ctx.drawImage(layout.picture, 0, 0, canvas.width, canvas.height);
     for (let side = 0; side < COLOURS; side++) {
       ctx.fillStyle = SIDE_HEX[side];
-      for (const [x, y] of [...layout.infantry[side], ...layout.tanks[side]]) ctx.fillRect(x * scale - 1.5, y * scale - 1.5, 3, 3);
+      for (const [x, y] of [...layout.infantry[side], ...layout.tanks[side]]) {
+        if (outlined) drawMiniDot(ctx, side, x * scale, y * scale, 2);
+        else ctx.fillRect(x * scale - 1.5, y * scale - 1.5, 3, 3);
+      }
     }
   } catch {
     canvas.closest(".dr-thumb")?.setAttribute("data-failed", "");
@@ -478,6 +486,11 @@ function onClick(event) {
         void loadList(tab).then(() => state?.picking && state.tab === tab && render());
       }
       return;
+    }
+    if (what === "opposing-borders") {
+      state.opposingOnly = !state.opposingOnly;
+      act.setAttribute("aria-checked", String(state.opposingOnly));
+      return draw();
     }
     if (what === "zoom-reset") {
       state.zoom = { zoom: 1, x: 0, y: 0 };

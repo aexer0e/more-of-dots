@@ -10,6 +10,7 @@
 // Every map is opened as a replay: an official map's layout comes from the engine's
 // deployment catalog (src/play/catalog.js), a custom map's from its replay, and a map
 // file is recorded the way a custom replay records its map.
+import { usesDots } from "../../shared/unit-art.js";
 import { listShared, fetchShared } from "../share.js";
 import { identityPicture, mapIdentity, mapLabel, publishedMaps } from "../sharing.js";
 import { mapReplay, officialMaps } from "../../play/catalog.js";
@@ -121,12 +122,17 @@ export function mapLayout(entry) {
       }
       const picture = await image(src);
       const world = worldSize(picture.naturalWidth);
-      const infantry = Array.from({ length: COLOURS }, (_, side) => points(raw.infantry?.[side]));
+      // Count the original slots before padding to ten, including tank-only sides.
+      const sides = Math.max(raw.infantry?.length ?? 0, raw.tanks?.length ?? 0, raw.motorised?.length ?? 0);
+      const infantry = Array.from({ length: COLOURS }, (_, side) => {
+        const units = points(raw.infantry?.[side]);
+        return usesDots(sides) ? units.concat(points(raw.motorised?.[side])) : units;
+      });
       const tanks = Array.from({ length: COLOURS }, (_, side) => points(raw.tanks?.[side]));
       const cities = points(raw.cities);
       const capitals = (raw.capitals ?? []).map(Number).filter((i) => cities[i]);
       const bridges = (raw.bridges ?? []).filter((b) => Array.isArray(b) && b.length === 2).map(points);
-      return { picture, world, infantry, tanks, cities, capitals, bridges, sides: infantry.filter((team) => team.length).length };
+      return { picture, world, infantry, tanks, cities, capitals, bridges, sides };
     })();
     layouts.set(entry.key, loading);
     loading.catch(() => layouts.delete(entry.key));

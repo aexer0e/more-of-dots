@@ -5,6 +5,7 @@
 // 1 / (1 + d²)² to the side of its nearest unit within 90, and the strongest side
 // holds a cell (the later side on a tie).
 
+import { drawMiniDot, usesDots } from "../shared/unit-art.js";
 import { sidePalette } from "../shared/sides.js";
 
 const WIDTH = 240;
@@ -101,10 +102,15 @@ export function mapThumbnail(map, base) {
           context.fill();
           context.stroke();
         }
+        const outlined = usesDots(layout.infantry.length);
         for (let side = 0; side < layout.infantry.length; side++) {
           context.fillStyle = COLORS[side];
           for (const list of [layout.infantry, layout.tanks])
             for (const [x, y] of list?.[side] || []) {
+              if (outlined) {
+                drawMiniDot(context, side, x * k, y * k, 2);
+                continue;
+              }
               context.beginPath();
               context.arc(x * k, y * k, list === layout.tanks ? 2 : 1.5, 0, Math.PI * 2);
               context.fill();

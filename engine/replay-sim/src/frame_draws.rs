@@ -79,13 +79,15 @@ fn sprite_color(color: usize) -> &'static str {
     COLORS[color.min(COLORS.len() - 1)]
 }
 
-fn unit_sprite(dot: &Dot) -> String {
-    let color = sprite_color(dot.color);
-    if dot.ship {
-        return format!("{color}_{}", if dot.kind == UnitType::Tank { "heavy_ship" } else { "ship" });
+fn unit_sprite(side: usize, kind: UnitType, ship: bool, ratio: f64, outlined: bool) -> String {
+    let color = sprite_color(side);
+    if outlined {
+        return format!("dot_{color}");
     }
-    let ratio = dot.health / dot.max_health;
-    format!("{color}_{}_{}", dot.kind.name(), if ratio > 0.5 { 100 } else if ratio > 0.15 { 50 } else { 15 })
+    if ship {
+        return format!("{color}_{}", if kind == UnitType::Tank { "heavy_ship" } else { "ship" });
+    }
+    format!("{color}_{}_{}", kind.name(), if ratio > 0.5 { 100 } else if ratio > 0.15 { 50 } else { 15 })
 }
 
 fn unit_size(ship: bool, ship_timer: i32) -> [f64; 2] {
@@ -373,14 +375,15 @@ impl FrameDraws {
             let p = cities[city as usize];
             simple_image(&mut draws, "capital", [p.x, p.y - 2.0], [35.0, 33.0]);
         }
+        // Match src/shared/unit-art.js, including ships and fading units.
+        let outlined = sim.replay.side_count() > 4;
         for death in &sim.deaths {
             let alpha = 0.75 - (frame_f - death.frame as f64) * 0.01;
             if alpha <= 0.0 {
                 continue;
             }
-            let color = sprite_color(death.color);
-            let name = if death.ship { format!("{color}_{}", if death.kind == UnitType::Tank { "heavy_ship" } else { "ship" }) } else { format!("{color}_{}_15", death.kind.name()) };
-            image(&mut draws, &name, [death.position.x, death.position.y], unit_size(death.ship, 0), alpha, [1.0, 0.0], false, false);
+            let name = unit_sprite(death.color, death.kind, death.ship, 0.0, outlined);
+            image(&mut draws, &name, [death.position.x, death.position.y], unit_size(death.ship && !outlined, 0), alpha, [1.0, 0.0], false, false);
         }
         let visuals: HashMap<usize, &crate::replay::Unit> = sim.replay.units.iter().filter(|u| u.active).map(|u| (u.id, u)).collect();
         for pass in 0..2 {
@@ -389,7 +392,8 @@ impl FrameDraws {
                 let vibration = if pass == 0 { visual.first_vibration } else { visual.second_vibration };
                 let pos = [dot.position[0] + visual.facing.x * vibration, dot.position[1] + visual.facing.y * vibration];
                 let direction = if pass == 0 { visual.first_visual_direction } else { visual.visual_direction };
-                image(&mut draws, &unit_sprite(dot), pos, unit_size(dot.ship, dot.ship_timer), 1.0, [direction.x, direction.y], false, true);
+                let name = unit_sprite(dot.color, dot.kind, dot.ship, dot.health / dot.max_health, outlined);
+                image(&mut draws, &name, pos, unit_size(dot.ship && !outlined, dot.ship_timer), 1.0, [direction.x, direction.y], false, true);
             }
         }
         if self.layers.contains("orders") {

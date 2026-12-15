@@ -12,6 +12,7 @@ import {
   drawStats,
   drawTerritoryLabels,
 } from "./overlays.js";
+import { battlefieldArt, unitSize, unitSprite, frameUsesDots } from "../shared/unit-art.js";
 import { SIDE_NAMES } from "../shared/sides.js";
 import { StatHistory } from "./stats-graph.js";
 let canvas,
@@ -28,16 +29,11 @@ export function initializeEngine(target, root, callbacks) {
   onStatus = callbacks.status;
   onProgress = callbacks.progress;
   // Artwork does not depend on the replay, so it loads while the first replay opens.
-  void Promise.all(artwork().map(asset)).catch(() => {});
+  void Promise.all(artwork.map(asset)).catch(() => {});
   return renderer;
 }
 const colors = SIDE_NAMES;
-const unitSprite = (dot) =>
-  `${colors[dot.color]}_${dot.ship ? (dot.type === "tank" ? "heavy_ship" : "ship") : `${dot.type}_${dot.health / dot.max_health > 0.5 ? 100 : dot.health / dot.max_health > 0.15 ? 50 : 15}`}`;
-const unitSize = (dot) => {
-  const scale = dot.ship_timer > 0 ? 1 + Math.sin(dot.ship_timer / 4) / 12 : 1;
-  return (dot.ship ? [36, 18] : [24, 24]).map((value) => value * scale);
-};
+const artwork = [...battlefieldArt, "swords_icon", "coin_icon", "cross_icon"];
 export const player = {
   info: null,
   frame: 0,
@@ -257,7 +253,7 @@ export async function loadReplay(path) {
       }
     }
     // Changing a layer or crossing a unit-health threshold never stalls on a new image decode.
-    await Promise.all(artwork().map(asset));
+    await Promise.all(artwork.map(asset));
     onStatus("");
     player.ready = true;
     await paint(0);
@@ -272,31 +268,6 @@ export async function loadReplay(path) {
     player.ready = false;
     throw error;
   }
-}
-
-// The small, shared artwork set used by every replay.
-function artwork() {
-  const types = ["infantry", "tank", "motorised"];
-  const names = [
-    "capital",
-    "ship_icon",
-    "water_icon",
-    "city_icon",
-    "healing_icon",
-    "forest_icon",
-    "swords_icon",
-    "coin_icon",
-    "cross_icon",
-  ];
-  for (const color of colors) {
-    names.push(`${color}_flag`, `${color}_ship`, `${color}_heavy_ship`);
-    for (const type of types)
-      for (const health of [100, 50, 15])
-        names.push(`${color}_${type}_${health}`);
-  }
-  // Motorised sprites share infantry artwork with the game's chevron drawn in
-  // the stored asset; only filenames present in the maintained artwork are used.
-  return names;
 }
 
 async function asset(name) {
@@ -318,30 +289,10 @@ export async function paint(index) {
   const state = await frameAt(index);
   if (!state || request !== player.pending) return;
   const [worldW, worldH] = player.mapSize;
-  const names = state.dots.filter((dot) => dot?.health > 0).map(unitSprite);
+  const outlined = frameUsesDots(state, player.info.staticRecord.player_labels?.length);
   const fading = (state.core.dead_dots || [])
     .map((dot) => ({ ...dot, alpha: 0.75 - (state.frame - dot.frame) * 0.01 }))
     .filter((dot) => dot.alpha > 0);
-  names.push(
-    ...fading.map((dot) =>
-      dot.ship
-        ? `${colors[dot.color]}_${dot.type === "tank" ? "heavy_ship" : "ship"}`
-        : `${colors[dot.color]}_${dot.type}_15`,
-    ),
-  );
-  const iconNames = player.options.icons
-    ? state.dots
-        .map(iconFor)
-        .filter(Boolean)
-        .map((icon) => icon[0])
-    : [];
-  const flags = player.options.flags
-    ? (state.core.cities || []).map((city) => `${colors[city.color]}_flag`)
-    : [];
-  await Promise.all(
-    [...new Set(["capital", ...names, ...iconNames, ...flags])].map(asset),
-  );
-  if (request !== player.pending) return;
   renderer.begin(player.mapSize);
   renderer.image("map", [worldW / 2, worldH / 2], player.mapSize);
   for (const line of frontLines(
@@ -359,11 +310,9 @@ export async function paint(index) {
       );
   for (const dot of fading)
     renderer.image(
-      dot.ship
-        ? `${colors[dot.color]}_${dot.type === "tank" ? "heavy_ship" : "ship"}`
-        : `${colors[dot.color]}_${dot.type}_15`,
+      unitSprite(dot, outlined, true),
       dot.position,
-      unitSize(dot),
+      unitSize(dot, outlined),
       dot.alpha,
     );
   const directions = new Map(
@@ -372,7 +321,7 @@ export async function paint(index) {
   for (let pass = 0; pass < 2; pass++)
     for (const dot of state.dots) {
       if (!dot || dot.health <= 0) continue;
-      const name = unitSprite(dot);
+      const name = unitSprite(dot, outlined);
       const visual = directions.get(dot.id),
         vibration =
           (pass === 0 ? visual?.first_vibration : visual?.second_vibration) ||
@@ -385,7 +334,7 @@ export async function paint(index) {
         ? directions.get(dot.id)?.first_visual
         : directions.get(dot.id)?.visual) ||
         directions.get(dot.id)?.visual || [1, 0];
-      renderer.image(name, pos, unitSize(dot), 1, direction, false, true);
+      renderer.image(name, pos, unitSize(dot, outlined), 1, direction, false, true);
     }
   if (player.options.orders)
     for (const dot of state.dots) {

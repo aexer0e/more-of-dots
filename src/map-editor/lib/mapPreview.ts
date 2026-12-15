@@ -3,7 +3,8 @@
 // a 960 x 540 terrain covers 1600 x 900 (engine/replay-sim/src/replay.rs).
 import { shockIndexes } from './preview';
 import type { MapData } from './types';
-import { SIDE_NAMES } from '../../shared/sides.js';
+import { startingSprite } from '../../shared/unit-art.js';
+import { worldSize } from '../../shared/world.js';
 
 export interface MapPreview {
   data: MapData;
@@ -13,7 +14,6 @@ export interface MapPreview {
   mode?: string;
 }
 
-const COLORS = SIDE_NAMES;
 const sprites = new Map<string, Promise<HTMLImageElement | null>>();
 
 function sprite(base: string, name: string) {
@@ -38,7 +38,7 @@ function terrain(base64: string) {
 
 export async function drawMapPreview(canvas: HTMLCanvasElement, preview: MapPreview, base: string) {
   const { data, width } = preview;
-  const world = width === 960 ? [1600, 900] : [1920, 1080];
+  const world = worldSize(width);
   const context = canvas.getContext('2d');
   if (!context) return;
   const scale = canvas.width / world[0];
@@ -72,12 +72,13 @@ export async function drawMapPreview(canvas: HTMLCanvasElement, preview: MapPrev
   }
 
   context.imageSmoothingEnabled = true;
+  const sides = data.infantry.length;
   const experiment = preview.mode === 'experiment';
   const units: Array<[string, number[], number]> = [];
   data.infantry.forEach((team, side) => {
     const shocks = experiment ? shockIndexes(team.length) : new Set<number>();
-    team.forEach((point, i) => units.push([`${COLORS[side]}_${shocks.has(i) ? 'motorised' : 'infantry'}_100`, point, 24]));
-    data.tanks[side]?.forEach((point) => units.push([`${COLORS[side]}_tank_100`, point, 24]));
+    team.forEach((point, i) => units.push([startingSprite(sides, side, shocks.has(i) ? 'motorised' : 'infantry'), point, 24]));
+    data.tanks[side]?.forEach((point) => units.push([startingSprite(sides, side, 'tank'), point, 24]));
   });
   for (const [name, point, units_] of units) {
     const image = await sprite(base, name);

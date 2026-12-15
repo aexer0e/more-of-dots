@@ -3,22 +3,13 @@
 // engine from the map's first frame. Every team's units take orders; the selected
 // team's economy is shown. Production, surrender, peace and chat are not part of a
 // test match, and there is no fog of war.
-import { SIDE_LABELS, SIDE_NAMES } from "../../shared/sides.js";
+import { battlefieldArt } from "../../shared/unit-art.js";
+import { SIDE_LABELS } from "../../shared/sides.js";
 import { Game } from "../../play/game.js";
 import { readTerrain } from "../../play/orders.js";
 import { prepareMap } from "../../player/map.js";
 
-const COLORS = SIDE_NAMES;
 const NAMES = SIDE_LABELS;
-
-const artwork = () => {
-  const names = ["capital", "ship_icon", "water_icon", "city_icon", "healing_icon", "forest_icon"];
-  for (const color of COLORS) {
-    names.push(`${color}_flag`, `${color}_ship`, `${color}_heavy_ship`);
-    for (const type of ["infantry", "tank", "motorised"]) for (const health of [100, 50, 15]) names.push(`${color}_${type}_${health}`);
-  }
-  return names;
-};
 
 function image(src) {
   return new Promise((resolve, reject) => {
@@ -86,7 +77,7 @@ export class TestMatch extends Game {
     this.sides = staticRecord.player_labels?.length || 2;
     const surface = await createImageBitmap(await image(`data:image/png;base64,${staticRecord.rendered_map_surface || staticRecord.source_map_surface}`));
     this.renderer.texture("map", prepareMap(surface, this.mapSize, staticRecord.static_core.city_positions, !!staticRecord.rendered_map_surface));
-    await Promise.all(artwork().map(async (name) => this.renderer.texture(name, await createImageBitmap(await image(`${this.base}player-assets/${name}.png`)))));
+    await Promise.all(battlefieldArt.map(async (name) => this.renderer.texture(name, await createImageBitmap(await image(`${this.base}player-assets/${name}.png`)))));
     await new Promise((resolve) => {
       this.firstFrame = resolve;
       this.request([]);

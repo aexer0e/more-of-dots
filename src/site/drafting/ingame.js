@@ -69,7 +69,7 @@ function fill(ctx, fills) {
 const views = new Map();
 /**
  * The map of `entry` (model.js: ffaMaps, readUpload) as the game draws it:
- * `{ mapSize, contours, centres, units, cities, troops, draw(width, fills, zoom) → canvas, sideAt([x, y]) }`:
+ * `{ mapSize, contours, centres, units, cities, troops, draw(width, fills, zoom, borderTeams) → canvas, sideAt([x, y]) }`:
  * each side's territory, where its name goes, and how many units, cities and troops it has.
  */
 export function ingameView(entry) {
@@ -125,7 +125,12 @@ export function ingameView(entry) {
         cities,
         troops,
         /** Draws the map `width` pixels wide; `zoom` is the player's view (src/player/view.js). */
-        draw(width, fills, zoom = { zoom: 1, x: 0, y: 0 }) {
+        draw(width, fills, zoom = { zoom: 1, x: 0, y: 0 }, borderTeams = null) {
+          // Picks replace the assignment array. Hovering and zooming reuse the same lines.
+          if (game.borderTeams !== borderTeams) {
+            game.borderTeams = borderTeams;
+            game.paintCache = null;
+          }
           game.width = Math.max(1, Math.round(width));
           game.shade = fills;
           game.renderer.view = zoom;

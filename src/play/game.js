@@ -3,6 +3,7 @@
 // controls. Turns come from the match room every 15 ticks; the page simulates at
 // the game's 30 ticks a second and waits when the next turn has not arrived.
 import { SIDE_NAMES, SIDE_RGB } from "../shared/sides.js";
+import { battlefieldArt, unitArt, unitLayer, unitSize, unitSprite, frameUsesDots } from "../shared/unit-art.js";
 import { decodeChunk } from "../player/frames.js";
 import { moveCities, prepareMap } from "../player/map.js";
 import { frontLines } from "../player/frontline.js";
@@ -45,37 +46,6 @@ const WAYPOINT_SCREEN_PX = 16;
 export const colors = SIDE_NAMES;
 export const sideRgb = SIDE_RGB;
 const css = (rgb, alpha = 1) => `rgba(${rgb.join(",")},${alpha})`;
-const unitSprite = (dot) =>
-  `${colors[dot.color]}_${dot.ship ? (dot.type === "tank" ? "heavy_ship" : "ship") : `${dot.type}_${dot.health / dot.max_health > 0.5 ? 100 : dot.health / dot.max_health > 0.15 ? 50 : 15}`}`;
-const unitSize = (dot) => {
-  const scale = dot.ship_timer > 0 ? 1 + Math.sin(dot.ship_timer / 4) / 12 : 1;
-  return (dot.ship ? [36, 18] : [24, 24]).map((value) => value * scale);
-};
-// The sprites a unit or a dead unit can have, in the order of `unitArt`'s indices.
-const unitArt = colors.flatMap((color) => [
-  `${color}_ship`,
-  `${color}_heavy_ship`,
-  ...["infantry", "tank", "motorised"].flatMap((type) => [100, 50, 15].map((health) => `${color}_${type}_${health}`)),
-]);
-const unitArtIndex = new Map(unitArt.map((name, i) => [name, i]));
-const deadSprite = (dot) => (dot.ship ? `${colors[dot.color]}_${dot.type === "tank" ? "heavy_ship" : "ship"}` : `${colors[dot.color]}_${dot.type}_15`);
-const unitTypes = { infantry: 0, tank: 1, motorised: 2 };
-/** A unit's sprite as an index into `unitArt`: what `unitSprite` names. */
-const unitLayer = (dot) => {
-  const base = dot.color * 11;
-  if (dot.ship) return base + (dot.type === "tank" ? 1 : 0);
-  const type = unitTypes[dot.type],
-    health = dot.health / dot.max_health;
-  return type === undefined ? -1 : base + 2 + type * 3 + (health > 0.5 ? 0 : health > 0.15 ? 1 : 2);
-};
-const artwork = () => {
-  const names = ["capital", "ship_icon", "water_icon", "city_icon", "healing_icon", "forest_icon"];
-  for (const color of colors) {
-    names.push(`${color}_flag`, `${color}_ship`, `${color}_heavy_ship`);
-    for (const type of ["infantry", "tank", "motorised"]) for (const health of [100, 50, 15]) names.push(`${color}_${type}_${health}`);
-  }
-  return names;
-};
 const panelArt = [
   "surrender_button",
   "surrender_button_pressed",
@@ -594,7 +564,7 @@ export class Game {
       this.setup = { root, regions, layout: setupLayout(root, regions), moved: new Map(), selection: new Set(), turn: 0, press: null };
     }
     await Promise.all([
-      ...artwork().map(async (name) => this.renderer.texture(name, await bitmap(`${this.base}player-assets/${name}.png`))),
+      ...battlefieldArt.map(async (name) => this.renderer.texture(name, await bitmap(`${this.base}player-assets/${name}.png`))),
       // A panel without its artwork still works.
       ...panelArt.map((name) =>
         bitmap(`${this.base}play-assets/${name}.png`)
@@ -1539,11 +1509,12 @@ export class Game {
    * and where it is now, which the GPU moves between on every repaint. */
   buildUnits(gl, cache, options, mine) {
     const state = cache.state,
+      outlined = cache.outlined,
       still = [0, 0];
     gl.begin();
     for (const dot of cache.dead) {
       const alpha = 0.75 - (state.frame - dot.frame) * 0.01;
-      if (alpha > 0) gl.sprite(unitArtIndex.get(deadSprite(dot)) ?? -1, dot.position, dot.position, still, unitSize(dot), [1, 0], 0, alpha);
+      if (alpha > 0) gl.sprite(unitLayer(dot, outlined, true), dot.position, dot.position, still, unitSize(dot, outlined), [1, 0], 0, alpha);
     }
     // The game draws every unit twice: all of them, then all of them again. Where both
     // look the same, one instance is drawn twice over.
@@ -1559,11 +1530,11 @@ export class Game {
         const vibration = pass === 0 ? first : second,
           facing = visual?.facing;
         gl.sprite(
-          unitLayer(dot),
+          unitLayer(dot, outlined),
           dot.from || dot.position,
           dot.position,
           [(facing?.[0] || 0) * vibration, (facing?.[1] || 0) * vibration],
-          unitSize(dot),
+          unitSize(dot, outlined),
           pass === 0 ? firstTurn : turn,
           FLIP | (this.selected.has(dot.id) ? DARK : 0) | (same ? TWICE : 0),
         );
@@ -1589,6 +1560,7 @@ export class Game {
       const shows = (dot) => mine(dot) || this.visible(dot.position);
       cache = this.paintCache = {
         state,
+        outlined: frameUsesDots(state, this.sides),
         fog: this.fogState,
         dots: state.dots.filter((dot) => dot.health > 0 && shows(dot)),
         dead: (state.core.dead_dots || []).filter(shows),
@@ -1602,7 +1574,7 @@ export class Game {
             ? cache.lines
             : this.reuse
               ? this.requestLines(state, cache?.lines)
-              : frontLines(state.render?.contours || [], state.dots, this.mapSize),
+              : frontLines(state.render?.contours || [], state.dots, this.mapSize, this.borderTeams),
       };
     }
     // A big map's units are drawn at a clock that runs at the game's 30 ticks a second a
@@ -1645,7 +1617,7 @@ export class Game {
       else for (const line of cache.lines) r.line(line);
       for (const city of state.core.capitals || []) if (city.position) r.image("capital", [city.position[0], city.position[1] - 2], [35, 33]);
     }
-    const directions = cache.directions;
+    const { directions, outlined } = cache;
     if (gl) {
       r.layer("units", null);
       let selection = this.selected.size;
@@ -1665,9 +1637,9 @@ export class Game {
         if (!onScreen(dot.position)) continue;
         const alpha = 0.75 - (state.frame - dot.frame) * 0.01;
         if (alpha <= 0) continue;
-        const name = deadSprite(dot);
-        if (batch) batch.sprite(sprites.sprite(name), dot.position[0], dot.position[1], ...unitSize(dot), [1, 0], false, alpha, false);
-        else r.image(name, dot.position, unitSize(dot), alpha);
+        const name = unitSprite(dot, outlined, true);
+        if (batch) batch.sprite(sprites.sprite(name), dot.position[0], dot.position[1], ...unitSize(dot, outlined), [1, 0], false, alpha, false);
+        else r.image(name, dot.position, unitSize(dot, outlined), alpha);
       }
       if (batch) {
         // The game draws every unit twice; where both look the same, one cached sprite
@@ -1684,8 +1656,8 @@ export class Game {
             const vibration = pass === 0 ? first : second,
               direction = pass === 0 ? firstTurn : turn,
               now = at(dot),
-              [width, height] = unitSize(dot);
-            batch.sprite(unitLayer(dot), now[0] + (visual?.facing?.[0] || 0) * vibration, now[1] + (visual?.facing?.[1] || 0) * vibration, width, height, direction, true, 1, this.selected.has(dot.id), same ? 2 : 1);
+              [width, height] = unitSize(dot, outlined);
+            batch.sprite(unitLayer(dot, outlined), now[0] + (visual?.facing?.[0] || 0) * vibration, now[1] + (visual?.facing?.[1] || 0) * vibration, width, height, direction, true, 1, this.selected.has(dot.id), same ? 2 : 1);
           }
         for (const dot of visible()) {
           if (!mine(dot)) continue;
@@ -1701,7 +1673,7 @@ export class Game {
               now = at(dot),
               position = [now[0] + (visual?.facing?.[0] || 0) * vibration, now[1] + (visual?.facing?.[1] || 0) * vibration],
               direction = (pass === 0 ? visual?.first_visual : visual?.visual) || visual?.visual || [1, 0];
-            r.image(unitSprite(dot), position, unitSize(dot), 1, direction, false, true);
+            r.image(unitSprite(dot, outlined), position, unitSize(dot, outlined), 1, direction, false, true);
             if (this.selected.has(dot.id)) r.draws.at(-1).dark = true;
           }
         for (const dot of visible()) if (mine(dot)) drawBars(r, between < 1 ? { ...dot, position: at(dot) } : dot, options);

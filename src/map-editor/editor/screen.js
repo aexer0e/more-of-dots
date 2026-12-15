@@ -1,14 +1,14 @@
 // The map editor's screen (layout A): a title bar, the tool rail, the current
 // tool's options above the map, a dock for teams and what to show, and a status
 // bar. The map and its tools are in engine.js; Run plays a test match (runner.js).
-import { MAX_SIDES, SIDE_LABELS, SIDE_NAMES, sidePalette } from "../../shared/sides.js";
+import { startingSprite, usesDots } from "../../shared/unit-art.js";
+import { MAX_SIDES, SIDE_LABELS, SIDE_HEX, sidePalette } from "../../shared/sides.js";
 import { mount, TERRAIN, PAINT_TOOLS } from "./engine.js";
 import { TestMatch } from "./runner.js";
 import "./editor.css";
 
 const DOT = String.fromCharCode(183);
 const TEAM_NAME = SIDE_LABELS;
-const TEAM_COLOR = SIDE_NAMES;
 const TEAM_HEX = sidePalette(["#4b8dff", "#eb5a58", "#b881ff", "#ff9c47"]);
 const TEAM_COUNTS = Array.from({ length: MAX_SIDES - 1 }, (_, i) => i + 2);
 const TOOLS = {
@@ -87,9 +87,12 @@ const terrainName = (hex) => TERRAIN.find(([, h]) => h === hex)?.[0] ?? "";
  * that has no file yet has the status "unsaved". `onClose()` returns to the library.
  */
 export function mountEditor(root, { map, name, status, base, saveLabel = "Save", onSave, onClose, onTerrainImage, onDirty, onRename }) {
-  const sprite = (team, kind) => `${base}player-assets/${TEAM_COLOR[team]}_${kind}_100.png`;
+  const sprite = (team, kind) => `${base}player-assets/${startingSprite(engine.teams, team, kind)}.png`;
+  const teamDot = (team) => usesDots(engine.teams)
+    ? `<span class="dot outlined" style="background:${SIDE_HEX[team]}"></span>`
+    : `<span class="dot" style="background:${TEAM_HEX[team]}"></span>`;
   const toolInner = (id, team) =>
-    id === "infantry" ? `<img alt="" src="${sprite(team, "infantry")}">` : id === "tank" ? `<img alt="" src="${sprite(team, "tank")}">`
+    id === "infantry" || id === "tank" ? `<img alt="" src="${sprite(team, id)}">${usesDots(engine.teams) ? `<span class="unit-key" aria-hidden="true">${TOOLS[id].key}</span>` : ""}`
     : id === "city" ? `<span class="city-dot" style="width:14px;height:14px"></span>` : svg(id);
   const ui = { tool: "brush", cursor: null, size: 12, shape: "round", figure: "rect", figureStyle: "fill", curveStyle: "line", strength: 2, symmetry: "off", team: 0, front: TERRAIN[1][1], back: TERRAIN[0][1], selection: 0, status, saving: false, savedVersion: 0, error: "", running: null };
 
@@ -161,7 +164,7 @@ export function mountEditor(root, { map, name, status, base, saveLabel = "Save",
   const curveStyleControl = () => seg("Style", CURVE_STYLES, ui.curveStyle, "curve-style");
   const strengthControl = () => seg("Strength", STRENGTHS.map(([id, name, title]) => [id, name, title]), ui.strength, "strength");
   const swatches = () => `<span class="row"><span class="swatches">${TERRAIN.map(([title, hex], i) => `<button class="swatch${hex === ui.front ? " front" : ""}${hex === ui.back ? " back" : ""}" type="button" data-terrain="${hex}" title="${title} (${i + 1}). Right-click sets the back colour." style="background:${hex}"><span class="tag">${i + 1}</span></button>`).join("")}</span><span class="label terrain-name" style="min-width:110px">${terrainName(ui.front)} on ${terrainName(ui.back)}</span></span>`;
-  const teamChips = () => `<span class="row">${Array.from({ length: engine.teams }, (_, t) => `<button class="chip${t === ui.team ? " on" : ""}" type="button" data-team="${t}" style="--c:${TEAM_HEX[t]}"><span class="dot" style="background:${TEAM_HEX[t]}"></span>${TEAM_NAME[t]}</button>`).join("")}</span>`;
+  const teamChips = () => `<span class="row">${Array.from({ length: engine.teams }, (_, t) => `<button class="chip${t === ui.team ? " on" : ""}" type="button" data-team="${t}" style="--c:${TEAM_HEX[t]}">${teamDot(t)}${TEAM_NAME[t]}</button>`).join("")}</span>`;
   const copyTeams = () => {
     const copies = { x: 1, y: 1, rotate: 1, quad: 3 }[ui.symmetry] ?? 0;
     const names = Array.from({ length: copies }, (_, k) => TEAM_NAME[(ui.team + k + 1) % engine.teams]);
@@ -195,13 +198,21 @@ export function mountEditor(root, { map, name, status, base, saveLabel = "Save",
 
   function renderTeams() {
     const teams = engine.teams, counts = engine.counts();
+    // Undo and redo can also change the map's side count.
+    if (screen.dataset.teams !== String(teams)) {
+      screen.dataset.teams = String(teams);
+      renderRail();
+    }
     slot("teamrows").forEach((box) => (box.innerHTML = Array.from({ length: teams }, (_, t) => {
       const c = counts[t];
       // Funds per payment as the engine pays them (economy.rs): 5 for each city the
       // team starts with, less 1 for each unit, counting units that stand on cities.
       const funds = c ? c.cities * 5 - c.infantry - c.tanks : 0;
+      const units = c && (usesDots(teams)
+        ? `Inf ${c.infantry} · T ${c.tanks}`
+        : `<img alt="Infantry" src="${sprite(t, "infantry")}">${c.infantry}<img alt="Tanks" src="${sprite(t, "tank")}">${c.tanks}`);
       const fundsTag = c ? `<span class="funds" data-sign="${funds < 0 ? "negative" : funds ? "positive" : "zero"}" title="Funds each payment: 5 per city, less 1 per unit, counting units on cities">${funds < 0 ? "-" : "+"}$${Math.abs(funds)}</span>` : "";
-      return `<button class="team-row${t === ui.team ? " on" : ""}" type="button" data-team="${t}" style="--c:${TEAM_HEX[t]}"><span class="dot" style="background:${TEAM_HEX[t]}"></span><span><span class="name">${TEAM_NAME[t]}${fundsTag}</span>${c ? `<small class="counts" title="${c.infantry} infantry (${c.shocks} shock), ${c.tanks} tanks, ${c.cities} cities"><img alt="Infantry" src="${sprite(t, "infantry")}">${c.infantry}<img alt="Tanks" src="${sprite(t, "tank")}">${c.tanks}<span class="city-dot" aria-label="Cities"></span>${c.cities}</small>` : ""}${c && engine.layers.duo && teams === 2 ? `<small class="counts duo" title="In 2v2 the two players of ${TEAM_NAME[t]} take its units in pairs: player 1 the first two, player 2 the next two, and so on">P1 ${c.players[0]} ${DOT} P2 ${c.players[1]}</small>` : ""}</span></button>`;
+      return `<button class="team-row${t === ui.team ? " on" : ""}" type="button" data-team="${t}" style="--c:${TEAM_HEX[t]}">${teamDot(t)}<span><span class="name">${TEAM_NAME[t]}${fundsTag}</span>${c ? `<small class="counts" title="${c.infantry} infantry (${c.shocks} shock), ${c.tanks} tanks, ${c.cities} cities">${units}<span class="city-dot" aria-label="Cities"></span>${c.cities}</small>` : ""}${c && engine.layers.duo && teams === 2 ? `<small class="counts duo" title="In 2v2 the two players of ${TEAM_NAME[t]} take its units in pairs: player 1 the first two, player 2 the next two, and so on">P1 ${c.players[0]} ${DOT} P2 ${c.players[1]}</small>` : ""}</span></button>`;
     }).join("")));
     slot("teamcount").forEach((box) => (box.innerHTML = TEAM_COUNTS.map((n) => `<button type="button" class="${n === teams ? "on" : ""}" data-teams="${n}">${n}</button>`).join("")));
     renderStatus();

@@ -1,6 +1,78 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { decodePng } from './recolor-sides.mjs';
 import { zoomView } from '../src/player/view.js';
+import { frontLines } from '../src/player/frontline.js';
+import { SIDE_NAMES, SIDE_RGB } from '../src/shared/sides.js';
+import { battlefieldArt, frameUsesDots, startingSprite, unitArt, unitLayer, unitSize, unitSprite, usesDots } from '../src/shared/unit-art.js';
+
+test('Draft keeps only borders shared by opposing teams and preserves the unfiltered map', () => {
+  // Four adjacent territories with shared edges at x = 10, 20 and 30.
+  const contours = [0, 10, 20, 30].map(x => [[[x, 0], [x + 10, 0], [x + 10, 10], [x, 10], [x, 0]]]);
+  const borders = teams => frontLines(contours, [], [40, 10], teams).map(line => line[0][0]);
+  assert.deepEqual(borders(), [10, 20, 30]);
+  assert.deepEqual(borders([0, 0, 1, null]), [20]);
+  assert.deepEqual(borders([1, 0, 0, 1]), [10, 30]);
+  assert.deepEqual(borders([null, null, null, null]), []);
+  assert.deepEqual(borders([0, 0, 0, 0]), []);
+  assert.deepEqual(borders(null), [10, 20, 30]);
+});
+
+test('frame styling follows the original sides even without labels or surviving units', () => {
+  assert.equal(frameUsesDots({ core: { strength: [300, 100, 0, 0, 0] } }, 2), true);
+  assert.equal(frameUsesDots({ core: { strength: [300, 100, 0, 0] } }, 10), false);
+  assert.equal(frameUsesDots({ core: {}, render: { contours: Array(8) } }), true);
+  assert.equal(frameUsesDots({ core: {} }, 5), true);
+  assert.equal(frameUsesDots({ core: {} }, 4), false);
+});
+
+test('5P through 10P use the same round, side-coloured dot for every unit on every side', () => {
+  for (let sides = 5; sides <= 10; sides++) {
+    const outlined = usesDots(sides);
+    for (let color = 0; color < sides; color++) {
+      const name = `dot_${SIDE_NAMES[color]}`;
+      assert.ok(battlefieldArt.includes(name));
+      for (const type of ['infantry', 'motorised', 'tank']) {
+        assert.equal(startingSprite(sides, color, type), name);
+        for (const ship of [true, false]) {
+          const dot = { type, color, ship, health: 30, max_health: 100 };
+          assert.equal(unitSprite(dot, outlined), name);
+          assert.equal(unitSprite(dot, outlined, true), name);
+          assert.equal(unitArt[unitLayer(dot, outlined)], name);
+          assert.deepEqual(unitSize(dot, outlined), [24, 24]);
+        }
+      }
+    }
+  }
+});
+
+test('dot textures have transparent corners, a black rim and the game colour at the centre', () => {
+  for (const [side, color] of SIDE_NAMES.entries()) {
+    const { width, height, pixels } = decodePng(readFileSync(new URL(`../public/player-assets/dot_${color}.png`, import.meta.url)));
+    const pixel = (x, y) => [...pixels.subarray(4 * (y * width + x), 4 * (y * width + x + 1))];
+    assert.equal(width, height);
+    assert.equal(pixel(0, 0)[3], 0);
+    assert.deepEqual(pixel(Math.round(width * 0.08), height / 2), [0, 0, 0, 255]);
+    assert.deepEqual(pixel(width / 2, height / 2), [...SIDE_RGB[side], 255]);
+  }
+});
+
+test('smaller games retain the original unit types, damage levels and ships', () => {
+  for (const sides of [2, 3, 4]) {
+    const outlined = usesDots(sides), color = sides - 1, prefix = SIDE_NAMES[color];
+    for (const type of ['infantry', 'motorised', 'tank']) {
+      const dot = { type, color, health: 100, max_health: 100 };
+      assert.equal(startingSprite(sides, color, type), `${prefix}_${type}_100`);
+      for (const health of [100, 50, 15])
+        assert.equal(unitSprite({ ...dot, health }, outlined), `${prefix}_${type}_${health}`);
+      assert.equal(unitSprite(dot, outlined, true), `${prefix}_${type}_15`);
+      const ship = { ...dot, ship: true };
+      assert.equal(unitSprite(ship, outlined), `${prefix}_${type === 'tank' ? 'heavy_ship' : 'ship'}`);
+      assert.deepEqual(unitSize(ship, outlined), [36, 18]);
+    }
+  }
+});
 
 test('zoom keeps the map point under the cursor stationary', () => {
   const initial = { zoom: 1, x: 0, y: 0 }, anchor = [.25, .7];

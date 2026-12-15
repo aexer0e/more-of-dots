@@ -83,7 +83,8 @@ function pushout(points, positions, cells = cellsOf(positions), radius = PUSH_RA
   });
 }
 
-export function frontLines(contours, dots, mapSize = [1600, 900]) {
+// Drafting can restrict borders to sides assigned to different teams.
+export function frontLines(contours, dots, mapSize = [1600, 900], teams = null) {
   // The simulator also exports the supply polygons after the native endpoint
   // extension. Restore their contour endpoints before finding shared edges.
   contours = contours.map((side, color) =>
@@ -158,7 +159,8 @@ export function frontLines(contours, dots, mapSize = [1600, 900]) {
     return line;
   };
   for (let side = 0; side < contours.length; side++)
-    for (let other = side + 1; other < contours.length; other++)
+    for (let other = side + 1; other < contours.length; other++) {
+      if (teams && (teams[side] == null || teams[other] == null || teams[side] === teams[other])) continue;
       contours[side].forEach((polygon, index) => {
         const shared = sharing[side][index].get(other);
         if (!shared) return;
@@ -196,6 +198,7 @@ export function frontLines(contours, dots, mapSize = [1600, 900]) {
           });
         }
       });
+    }
   return lines;
 }
 

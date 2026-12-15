@@ -44,6 +44,8 @@
 .mod-editor.mod-editor .icon:hover { background: rgba(255, 255, 255, 0.06); color: var(--app-text); }
 .mod-editor.mod-editor .icon.on { background: var(--app-accent-wash); border-color: rgba(90, 146, 196, 0.55); color: #d7e8f8; }
 .mod-editor.mod-editor .icon img { width: 20px; height: 20px; }
+.mod-editor.mod-editor .unit-key { position: absolute; right: 1px; bottom: 1px; padding: 0 2px; border-radius: 3px; color: #fff; background: #000; font: 700 10px/12px monospace; }
+.mod-editor.mod-editor .dot.outlined { box-shadow: 0 0 0 2px #000; }
 .mod-editor.mod-editor .badge { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 999px; background: rgba(95, 191, 138, 0.12); color: #9fdcbb; font-size: 11px; white-space: nowrap; }
 .mod-editor.mod-editor .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #5fbf8a; }
 .mod-editor.mod-editor .badge[data-state="dirty"] { background: rgba(217, 164, 65, 0.14); color: #f1d08f; }

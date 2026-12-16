@@ -15,8 +15,8 @@
     }
   ],
   // One room per match continued from a replay (src/match.js).
-  "durable_objects": { "bindings": [{ "name": "MATCHES", "class_name": "MatchRoom" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MatchRoom"] }],
+  "durable_objects": { "bindings": [{ "name": "MATCHES", "class_name": "MatchRoom" }, { "name": "DRAFT_GATE", "class_name": "DraftGate" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MatchRoom"] }, { "tag": "v2", "new_sqlite_classes": ["DraftGate"] }],
   // Uploads per visitor address, and leaderboard questions no copy answers yet.
   "ratelimits": [
     {

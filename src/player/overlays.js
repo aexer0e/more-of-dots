@@ -165,8 +165,8 @@ export function drawTerritoryLabels(renderer, state, mapSize, options, labels = 
 
 /** The stat graphs of the last minutes (stats-graph.js), or the game's old corner
  * counters when the renderer draws no HUD shapes. */
-export function drawStats(renderer, state, history = null) {
-  if (history && renderer.hudLine) return drawStatGraphs(renderer, state, history);
+export function drawStats(renderer, state, history = null, teams = null) {
+  if (history && renderer.hudLine) return drawStatGraphs(renderer, state, history, teams);
   const economy = state.core.economy?.fields || {},
     sides = state.core.strength?.length || 2,
     gray = [200, 200, 200];

@@ -1,0 +1,90 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { draftingOptions, journals } from "./drafting-worker.mjs";
+import { setTimeout as sleep } from "node:timers/promises";
+import { Miniflare } from "miniflare";
+
+test("Drafting rejects unconfigured and unauthorized writes across journals, then accepts a valid result", async () => {
+  const secret = randomBytes(16).toString("hex");
+  const origin = "http://localhost:4187";
+  const mf = new Miniflare(draftingOptions());
+  const game = { map:"vanilla:map1.png",label:"Test",winner:1,
+    players:[0,1,2,3].map(side=>({side,name:"Player"+side,team:side%2,captain:side<2})) };
+  const replay = JSON.stringify({map:"map1.png",end:300,player_names:game.players.map(p=>p.name)});
+  async function request(group, code, method="POST", data=game, file=replay) {
+    const form = new FormData();
+    form.append("game",JSON.stringify(data));
+    if (file !== null) form.append("replay",new Blob([file]),"test.rep");
+    const headers = {Origin:origin, "CF-Connecting-IP":"127.0.0.1"};
+    if (code) headers.Authorization = "Bearer "+code;
+    const encoded = new Response(form);
+    headers["Content-Type"] = encoded.headers.get("Content-Type");
+    const response = await mf.dispatchFetch(origin+"/draft-results/"+group,{
+      method,headers,body:method==="GET"?undefined:await encoded.arrayBuffer()
+    });
+    const body = await response.text();
+    assert.ok(!body.includes(secret));
+    return { status:response.status, retry:response.headers.get("Retry-After"), data:JSON.parse(body) };
+  }
+  try {
+    assert.equal((await request("tests",secret)).status,503);
+    await mf.setOptions(draftingOptions(secret));
+    for (const group of journals) {
+      const db = await mf.getD1Database(group);
+      await db.exec("CREATE TABLE games (id INTEGER PRIMARY KEY,saved INTEGER,map TEXT,label TEXT,winner INTEGER,players TEXT)");
+      assert.equal((await request(group)).status,401);
+    }
+    assert.equal((await request("tests",secret,"PUT")).status,405);
+    assert.equal((await request("tests",secret,"POST",{})).status,400);
+    for (const file of [null,"","invalid",JSON.stringify({map:"map1.png",end:0})]) {
+      assert.equal((await request("tests",secret,"POST",game,file)).status,422);
+    }
+    const wrong = await request("tests",randomBytes(12).toString("hex"));
+    assert.equal(wrong.status,403);
+    assert.equal(wrong.retry,"3");
+    for (const group of journals) {
+      assert.equal((await request(group,secret)).status,429);
+      assert.deepEqual((await request(group,null,"GET")).data,[]);
+    }
+    await sleep(3030);
+    const valid = await request("tests",secret);
+    assert.equal(valid.status,200);
+    assert.equal(valid.data.length,1);
+    assert.deepEqual(valid.data[0].players,game.players);
+    assert.equal((await request("tests",secret)).status,200);
+  } finally { await mf.dispose(); }
+});
+
+test("live route isolates journals and round-trips a multi-part replay", async () => {
+  const {readFileSync} = await import("node:fs");
+  const code = randomBytes(18).toString("hex");
+  const mf = new Miniflare(draftingOptions(code,undefined,["DB"]));
+  try {
+    const db = await mf.getD1Database("DB");
+    await db.exec(readFileSync(new URL("../migrations/0008_draft_games.sql",import.meta.url),"utf8"));
+    const origin = "https://example.org";
+    const url = origin + "/wod-replay-player/api/drafts";
+    for (const path of [origin+"/draft-results/tests",url+"?sample=1",url+"/samples"])
+      assert.equal((await mf.dispatchFetch(path)).status,404);
+    const players = ["A","B","C","D"].map((name,side)=>({side,name,team:side%2,captain:side<2}));
+    const raw = JSON.stringify({map:"map1.png",end:305,player_names:players.map(p=>p.name),extra:"x".repeat(1050000)});
+    async function send(token, file) {
+      const form = new FormData();
+      form.append("game",JSON.stringify({map:"vanilla:map1.png",label:"Test",players,winner:0}));
+      if (file) form.append("replay",new Blob([raw]),"match.rep");
+      const body = new Response(form);
+      const headers = {Origin:origin,"CF-Connecting-IP":"127.0.0.1","Content-Type":body.headers.get("Content-Type")};
+      if (token) headers.Authorization = "Bearer "+token;
+      return mf.dispatchFetch(url,{method:"POST",headers,body:await body.arrayBuffer()});
+    }
+    assert.equal((await send(null,true)).status,401);
+    assert.equal((await send(code,false)).status,422);
+    assert.deepEqual(await (await mf.dispatchFetch(url)).json(),[]);
+    const saved = await send(code,true);
+    assert.equal(saved.status,200);
+    const [game] = await saved.json();
+    assert.deepEqual(game.players,players);
+    assert.equal(await (await mf.dispatchFetch(url+"/"+game.id+".rep")).text(),raw);
+  } finally { await mf.dispose(); }
+});

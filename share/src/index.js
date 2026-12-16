@@ -24,7 +24,8 @@ import { site, SITE } from "./site.js";
 import { leaderboard } from "./leaderboard.js";
 import { isCode, MatchRoom, newCode } from "./match.js";
 
-export { MatchRoom };
+import { draftResults, DraftGate } from "./drafting.js";
+export { MatchRoom, DraftGate };
 
 const MAX_CARD = 512 << 10;
 // The site, local development, and the desktop app's window (tauri.localhost on
@@ -165,6 +166,7 @@ async function remove(request, env, id) {
 export default {
   async fetch(request, env, ctx) {
     const { pathname, searchParams } = new URL(request.url);
+    if (pathname.startsWith(`${SITE}/api/drafts`)) return draftResults(request, env);
     if (pathname.startsWith(`${SITE}/api/`)) return leaderboard(request, env, ctx, pathname.slice(SITE.length + 4), searchParams);
     if (pathname === SITE || pathname.startsWith(`${SITE}/`)) return site(request, env);
     const [, collection, id, extra, more] = pathname.split("/");

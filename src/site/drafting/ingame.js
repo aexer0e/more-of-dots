@@ -2,6 +2,7 @@
 // capitals, every unit and the front lines, drawn by the Play page's own renderer
 // (src/play/game.js) from the engine's first frame. The Drafting page shades each
 // team's land between the terrain and everything drawn on it.
+import { territoryCentres } from "./stats.js";
 import { Game } from "../../play/game.js";
 import { mapBytes } from "./model.js";
 import { draftImage, tankImage, tankNames } from "./tanks.js";
@@ -81,7 +82,7 @@ export function ingameView(entry) {
     const loading = (async () => {
       const replay = await mapBytes(entry);
       const game = new Still(replay);
-      await game.load();
+      const regions = await game.load({ startingRegions:true });
       clearInterval(game.clock);
       for (let tick = 0; tick < 30 && !game.state?.render?.contours?.length; tick++) await game.step();
       // Stopped at the start: no clock, no worker.
@@ -130,6 +131,9 @@ export function ingameView(entry) {
         mapSize: game.mapSize,
         contours,
         centres,
+        areaCentres:territoryCentres(regions, contours.length),
+        ownership: { width:regions.width, height:regions.height, grid:regions.grid },
+        terrain: game.terrain,
         units: units.map((list) => list.length),
         cities,
         troops,

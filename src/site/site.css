@@ -666,6 +666,18 @@ body.dragging .dropzone {
   justify-content: flex-end;
   gap: var(--s-2);
 }
+.toolbar .dropdown-menu {
+  max-height: var(--popup-room);
+  overflow-y: auto;
+  grid-auto-rows: max-content;
+}
+.toolbar .suggestion-panel {
+  max-height: min(440px, var(--popup-room, 100dvh));
+}
+.toolbar .opens-up {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
 .toolbar .dropdown[data-dropdown$="-sort"] .dropdown-menu {
   left: auto;
   right: 0;

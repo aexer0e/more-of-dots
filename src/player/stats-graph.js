@@ -12,7 +12,7 @@ const TICKS_PER_SECOND = 30;
 export const WINDOW_SECONDS = 120;
 
 /** Each side's stats in a state record. */
-function statsOf(state) {
+export function statsOf(state) {
   const core = state.core,
     economy = core.economy?.fields || {},
     sides = core.strength?.length || 2,
@@ -154,8 +154,21 @@ function trendLine(renderer, points, Y, width, outline, dash) {
 
 /** Draws the graphs through `renderer.text` and the renderer's HUD shapes, all in
  * 1920 by 1080 HUD pixels. */
-export function drawStatGraphs(renderer, state, history) {
-  const all = history.window(state),
+export function teamTotals(sample, teams) {
+  const combined = { tick: sample.tick };
+  for (const key of ["troops", "cas", "funds", "income", "units"]) {
+    const totals = [0, 0];
+    teams.forEach((team, side) => {
+      if (team === 0 || team === 1) totals[team] += sample[key][side] || 0;
+    });
+    combined[key] = totals;
+  }
+  return combined;
+}
+
+export function drawStatGraphs(renderer, state, history, teams = null) {
+  const window = history.window(state),
+    all = teams ? window.map(sample => teamTotals(sample, teams)) : window,
     sides = all.at(-1).troops.length,
     span = WINDOW_SECONDS * TICKS_PER_SECOND,
     t0 = Math.max(0, state.frame - span);

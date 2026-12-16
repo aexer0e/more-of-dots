@@ -1,0 +1,272 @@
+import { pager } from "../pager.js";
+import { mapCodeLabel } from "../../shared/map-codes.js";
+import { SIDE_HEX, SIDE_LABELS } from "../../shared/sides.js";
+import { canRecord, standings } from "./stats.js";
+import { endpoint } from "./preview.js";
+import { pastGames, remember, releaseMaps, modal, prepare, attachment, thumbnail } from "./matches.js";
+import { fetchShared, thumbLink } from "../share.js";
+import { maxReplayBytes } from "../../shared/draft-replay.js";
+const teams = ["Blue","Red"];
+const esc = text => String(text).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const rate = (wins, games) => games ? Math.round(100 * wins / games) + "%" : "–";
+const dot = side => `<i style="background:${SIDE_HEX[side]}" title="${SIDE_LABELS[side]}"></i>`;
+
+const columns = { name:"Player", games:"Games", wins:"Wins", rate:"Win %" };
+const pageSize = 20;
+const lastPage = total => Math.max(0, Math.ceil(total / pageSize) - 1);
+function playerRows(people, page) {
+  const start = page * pageSize;
+  return people.slice(start, start + pageSize).map((p, i) => {
+    const metric = (overall, captain) => `<td>${overall}${p.led ? ` <small>(${captain})</small>` : ""}</td>`;
+    return `<tr><td><span class="rs-rank">${start + i + 1}.</span> <bdi>${esc(p.name)}</bdi></td>
+      ${metric(p.games, p.led)}
+      ${metric(p.wins, p.wonAsCaptain)}
+      ${metric(rate(p.wins, p.games - (p.unknown ?? 0)), rate(p.wonAsCaptain, p.led))}</tr>`;
+  }).join("");
+}
+
+function statistics(games, column, ascending, page) {
+  const { people, maps } = standings(games, column, ascending);
+  if (!people.length) return "<section><h2>Leaderboard</h2><p>Save a game to see player and map stats.</p></section>";
+  const headers = Object.entries(columns).map(([key, label]) => `
+    <th scope="col"${key === column ? ` aria-sort="${ascending ? "ascending" : "descending"}"` : ""}>
+      <button type="button" data-result="sort-${key}">${label}<svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14">
+        <path d="M8 2v12m-5-5 5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg></button>
+    </th>`).join("");
+  const ranking = `<div class="rs-scroll"><table aria-label="Leaderboard"><thead><tr>${headers}</tr></thead>
+    <tbody>${playerRows(people, page)}</tbody></table></div>`;
+  return `<section class="stack rs-overall"><div class="section-head"><h2>Leaderboard</h2></div>
+    <div class="rs-board"><div class="rs rs-ranking">${ranking}</div>
+      ${pager({page},people.length,pageSize,"Leaderboard pages")}
+    </div>
+    <div class="section-head"><h2>Map statistics</h2></div><div class="tournament-cards">
+    ${[...maps].map(([id,m]) => `<article class="tournament-card" aria-label="${esc(mapCodeLabel(id,m.label))}">
+      <div class="cover"><img class="rs-map-image" data-map="${esc(id)}" alt="">
+        <div class="rs-map-labels">${colourStats(m)}</div>
+      </div>
+      <div class="body"><b>${esc(mapCodeLabel(id,m.label))}</b><span class="note">Played ${m.games} ${m.games === 1 ? "time" : "times"}</span></div>
+    </article>`).join("")}</div></section>`;
+}
+
+function colourStats(map) {
+  return [...map.colours].sort(([a],[b]) => a-b).map(([side,c]) => {
+    const percent = rate(c.wins,c.games);
+    const label = `${SIDE_LABELS[side]}: ${c.wins} ${c.wins === 1 ? "win" : "wins"}, ${percent}`;
+    return `<span data-side="${side}" role="img" aria-label="${label}" title="${label}">${dot(side)}${c.wins}W <strong>${percent}</strong></span>`;
+  }).join("");
+}
+
+export function journal(render) {
+  let page = 0, column = "rate", ascending = false, retryAt = 0;
+  let games = [], dialog, message = "", ticket = 0;
+  async function refresh() {
+    const request = ++ticket;
+    try {
+      const list = await pastGames();
+      if (request !== ticket) return;
+      games = list;
+      page = Math.min(page, lastPage(standings(games, column, ascending).people.length));
+    } catch { message = "Match history unavailable."; }
+    render(games);
+  }
+  function click(button, entry, draft, sides) {
+    const action = button.dataset.result;
+    const board = button.closest(".rs-board");
+    if (board) {
+      if (action?.startsWith("sort-")) {
+        const key = action.slice(5);
+        ascending = column === key ? !ascending : key === "name";
+        column = key;
+        page = 0;
+        board.querySelector("[aria-sort]")?.removeAttribute("aria-sort");
+        button.closest("th").setAttribute("aria-sort", ascending ? "ascending" : "descending");
+      } else {
+        page = Number(button.dataset.page);
+      }
+      const { people } = standings(games, column, ascending);
+      board.querySelector("tbody").innerHTML = playerRows(people, page);
+      const nav = board.querySelector(".pager");
+      if (nav) nav.outerHTML = pager({page}, people.length, pageSize, "Leaderboard pages");
+      if (button.hasAttribute("data-page")) {
+        board.querySelector("th button").focus({preventScroll:true});
+        board.closest("section").querySelector("h2").scrollIntoView({block:"start"});
+      }
+      return;
+    }
+    if (!canRecord(draft, sides)) return;
+    const players = sides.map(side => ({side, name:draft.names[side].trim(), team:draft.sides[side]}));
+    dialog = modal("Record result", `<form>
+      <p><span class="rs-map-title">${esc(entry.label)}</span> · ${players.length} players</p>
+      <div class="rs-teams">${teams.map((team,t)=>`<label class="rs-${t}">${team} captain
+        <select required name="captain${t}"><option value="">Choose captain</option>
+        ${players.filter(p=>p.team===t).map(p=>`<option value="${p.side}">${esc(p.name || SIDE_LABELS[p.side])}</option>`).join("")}</select></label>`).join("")}</div>
+      <fieldset><legend>Winning team</legend>${teams.map((team,t)=>`<label class="rs-${t}"><input required type="radio" name="winner" value="${t}"> ${team}</label>`).join("")}</fieldset>
+      <div class="rs-source" role="group" aria-label="Replay">
+        <div class="rs-source-head">
+          <label for="rs-link">Replay</label>
+          <button type="button" class="rs-method" aria-controls="rs-link rs-file">Upload file</button>
+        </div>
+        <input id="rs-link" required name="link" type="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"
+          aria-label="More of Dots replay link" placeholder="https://aexer0e.dev/wod-replay-player/r/…">
+        <input id="rs-file" disabled hidden name="file" type="file" accept=".rep" aria-label="Replay file (.rep)">
+        <div role="status" class="rs-replay-status"></div>
+      </div>
+      <label class="rs-access">Access code
+        <input type="password" required maxlength="128" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="rs-save-status">
+      </label>
+      <div id="rs-save-status" role="status"></div>
+      <button type="submit" disabled class="btn btn-primary">Save game</button>
+    </form>`);
+    dialog.classList.add("rs-record");
+    dialog.dataset.map = entry.key;
+    const current = dialog, form = current.querySelector("form"), status = form.querySelector("#rs-save-status");
+    const access = form.querySelector("input[type=password]");
+    const save = form.querySelector('button[type="submit"]');
+    const method = form.querySelector(".rs-method");
+    const { file, link, captain0, captain1, winner } = form.elements;
+    const replayStatus = form.querySelector(".rs-replay-status");
+    const unique = new Set(players.map(p=>p.name.toLowerCase())).size === players.length;
+    if (!unique) status.textContent = "Use a unique name for each player.";
+    let timer, validation = 0, record = null, saving = false;
+    function updateSave() {
+      save.disabled = saving || access.disabled || !access.value.trim() || !record ||
+        !unique || !canRecord(draft, sides) || !captain0.value || !captain1.value || !winner.value;
+    }
+    method.onclick = () => {
+      const upload = file.hidden;
+      file.disabled = file.hidden = !upload;
+      link.disabled = link.hidden = upload;
+      file.required = upload;
+      link.required = !upload;
+      method.textContent = upload ? "Paste link" : "Upload file";
+      const field = upload ? file : link;
+      form.querySelector(".rs-source-head label").htmlFor = field.id;
+      field.focus();
+      void validateReplay();
+    };
+    async function validateReplay() {
+      const request = ++validation;
+      const upload = !file.hidden;
+      record = null;
+      updateSave();
+      replayStatus.textContent = "";
+      replayStatus.classList.remove("ready");
+      let source = file.files[0];
+      if (upload ? !source : !link.value.trim()) return;
+      try {
+        replayStatus.textContent = "Checking replay…";
+        if (!upload) {
+          const url = URL.parse(link.value);
+          const id = url?.origin === "https://aexer0e.dev"
+            ? url.pathname.match(/^\/wod-replay-player\/r\/([a-f0-9]{16})\/?$/i)?.[1]
+            : url?.origin === location.origin && url.pathname.match(/^\/r\/([a-f0-9]{16})\/?$/i)?.[1];
+          if (!id || url.username || url.password) throw Error("Paste a More of Dots replay link ending in /r/ and the replay ID.");
+          const blob = await fetchShared(id.toLowerCase());
+          if (!blob) throw Error("Replay no longer available.");
+          source = new File([blob],id+".rep");
+        }
+        if (!/\.rep$/i.test(source.name) || !source.size) throw Error("Choose a nonempty .rep file.");
+        if (source.size > maxReplayBytes) throw Error("Choose a replay no larger than 32 MB.");
+        const active = () => current.open && request === validation;
+        if (!active()) return;
+        const checked = await prepare({map:entry.key,players}, source, active);
+        if (!active()) return;
+        record = checked;
+        replayStatus.textContent = "Replay ready";
+        replayStatus.classList.add("ready");
+      } catch (error) {
+        if (request === validation) replayStatus.textContent = error.message;
+      }
+      updateSave();
+    }
+    form.oninput = e => {
+      if (e.target === link || e.target === file) void validateReplay();
+      else updateSave();
+    };
+    current.addEventListener("close", () => {
+      clearTimeout(timer);
+      access.value = "";
+    });
+    function countdown() {
+      save.disabled = access.disabled = true;
+      access.value = "";
+      function tick() {
+        const remaining = Math.ceil((retryAt - Date.now()) / 1000);
+        if (remaining > 0) {
+          status.textContent = `Incorrect code. Try again in ${remaining}s.`;
+          timer = setTimeout(tick, Math.max(1, retryAt - Date.now() - (remaining - 1) * 1000));
+        } else {
+          access.disabled = false;
+          updateSave();
+          status.textContent = "Enter the access code again.";
+          access.focus();
+        }
+      }
+      tick();
+    }
+    if (retryAt > Date.now()) countdown();
+    form.onsubmit = async event => {
+      event.preventDefault();
+      updateSave();
+      if (save.disabled) return;
+      const selected = record;
+      saving = true;
+      updateSave();
+      try {
+        for (const p of players) p.captain = p.side === Number(form.elements["captain"+p.team].value);
+        const game = {map:entry.key,label:entry.label,players,winner:Number(winner.value)};
+        const body = new FormData();
+        body.append("game",JSON.stringify(game));
+        body.append("replay",selected.blob,selected.name);
+        status.textContent = "Saving…";
+        ++ticket;
+        // The password has no form name. It never joins the game, query, or browser journal.
+        const token = /^[A-Za-z0-9_-]{1,128}$/.test(access.value) ? access.value : "!";
+        access.value = "";
+        access.disabled = true;
+        const res = await fetch(endpoint, {
+          method:"POST", redirect:"error", cache:"no-store", credentials:"omit",
+          headers:{Authorization:"Bearer " + token}, body,
+        }).catch(() => { throw Error("Could not reach the match service."); });
+        if (res.status === 403 || res.status === 429) {
+          retryAt = Date.now() + (Number(res.headers.get("Retry-After")) || 3) * 1000;
+          if (current.open) countdown();
+          return;
+        }
+        if (res.status === 422) throw Error("The server could not verify this replay. Check the map and players.");
+        if (res.status === 503) throw Error("Recording is unavailable. Check the server configuration.");
+        if (!res.ok) throw Error("Could not save the result.");
+        games = await pastGames(await res.json());
+        const saved = games.find(g => !g.sharedId && g.map === game.map && g.winner === game.winner && JSON.stringify(g.players) === JSON.stringify(players));
+        message = "Game saved.";
+        try {
+          remember(saved,entry.picture || (entry.latest && thumbLink(entry.latest)));
+          await attachment(saved,selected);
+          await thumbnail(saved,selected,entry).catch(() => {});
+        } catch { message = "Game saved. Could not store the replay in this browser."; }
+        current.close();
+        render(games);
+      } catch (error) {
+        status.textContent = error.message;
+        access.disabled = false;
+      } finally {
+        saving = false;
+        updateSave();
+      }
+    };
+  }
+  function refreshLabels() {
+    for (const img of document.querySelectorAll("#draft-stats .rs-map-image")) {
+      const card = img.closest("article");
+      const game = games.find(g => g.map === img.dataset.map);
+      if (!game) continue;
+      const label = mapCodeLabel(game.map,game.label);
+      card.setAttribute("aria-label",label);
+      card.querySelector(".body b").textContent = label;
+    }
+    const title = dialog?.querySelector(".rs-map-title");
+    if (title) title.textContent = mapCodeLabel(dialog.dataset.map,title.textContent);
+  }
+  return { refreshLabels, refresh, click, dispose:releaseMaps, close:()=>dialog?.close(), stats:()=>`<div role="status">${esc(message)}</div>`+statistics(games, column, ascending, page) };
+}

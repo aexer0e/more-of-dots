@@ -1,3 +1,5 @@
+import { pager } from "./pager.js";
+import { initMapCodes, onMapCodesChanged, mapCodeLabel, codeKeys } from "../shared/map-codes.js";
 // The hosted site: a home page with the visitor's own replays, every shared replay and
 // the published tournaments, each tournament's bracket and replays, and the player. Pages are
 // addressed by paths under the site's folder, so every view can be shared as a
@@ -14,6 +16,7 @@
 //   s?=<link>             watch the replay at a link, such as a Discord attachment
 // Earlier links put the same paths after #/ and still open.
 import "./base.js";
+import { mode as draftMode } from "./drafting/preview.js";
 import { embedding } from "../player/main.js";
 import { addFile } from "../player/host.js";
 // After the player's styles, so the site's win where both style an element.
@@ -85,6 +88,28 @@ function dropdown(id, label, options, value, change) {
     <div class="dropdown-menu" role="menu" hidden>${options.map(([key, text]) =>
       `<button type="button" role="menuitemradio" data-value="${key}" aria-checked="${key === current[0]}">${escape(text)}</button>`).join("")}</div></div>`;
 }
+// Keep filter popups in the viewport. Focus and arrow keys scroll only the
+// options, never the document underneath them.
+function fitFilterPopup(control, popup) {
+  const rect = control.getBoundingClientRect();
+  const below = innerHeight - rect.bottom - 12, above = rect.top - 12;
+  const up = below < popup.scrollHeight + 2 && above > below;
+  popup.classList.toggle("opens-up", up);
+  popup.style.setProperty("--popup-room", Math.max(40, up ? above : below) + "px");
+}
+function revealOption(list, item) {
+  if (!item) return;
+  const outer = list.getBoundingClientRect(), inner = item.getBoundingClientRect();
+  if (inner.top < outer.top) list.scrollTop += inner.top - outer.top;
+  else if (inner.bottom > outer.bottom) list.scrollTop += inner.bottom - outer.bottom;
+}
+function focusOption(menu, item) {
+  if (!item) return;
+  if (!menu.closest(".toolbar")) return item.focus();
+  item.focus({ preventScroll:true });
+  revealOption(menu, item);
+}
+
 function closeDropdowns(except) {
   for (const element of site.querySelectorAll(".dropdown")) {
     if (element === except) continue;
@@ -109,12 +134,15 @@ site.addEventListener("click", (event) => {
     button.querySelector("[data-current]").textContent = option.textContent;
     menu.hidden = true;
     button.setAttribute("aria-expanded", "false");
-    button.focus();
+    button.focus({ preventScroll:true });
     dropdowns.get(element.dataset.dropdown)?.(option.dataset.value);
   } else if (event.target.closest(".dropdown-button")) {
     menu.hidden = !menu.hidden;
     button.setAttribute("aria-expanded", String(!menu.hidden));
-    if (!menu.hidden) menu.querySelector('[aria-checked="true"]')?.focus();
+    if (!menu.hidden) {
+      if (element.closest(".toolbar")) fitFilterPopup(button, menu);
+      focusOption(menu, menu.querySelector('[aria-checked="true"]'));
+    }
   }
 });
 site.addEventListener("keydown", (event) => {
@@ -127,10 +155,10 @@ site.addEventListener("keydown", (event) => {
     event.preventDefault();
     event.stopPropagation();
     closeDropdowns();
-    element.querySelector(".dropdown-button").focus();
+    element.querySelector(".dropdown-button").focus({ preventScroll:true });
   } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
-    items[(at + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus();
+    focusOption(menu, items[(at + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]);
   }
 });
 
@@ -211,7 +239,7 @@ function when(time, now = new Date()) {
 /// A replay card in the layout of More of Dots: the map with its name, length and match
 /// format along the top, the players in the middle, and when it was added at the bottom,
 /// where Play and the card's buttons show on hover.
-function card({ href, label, picture, troops = "", map, mapId = null, length = "", mode = "", players, filter = null, time = 0, title = "", actions = "", corner = "", attrs = "" }) {
+function card({ href, label, picture, troops = "", map, mapId = null, length = "", mode = "", players, filter = null, time = 0, title = "", actions = "", corner = "", attrs = "", playButton = null }) {
   const modeLabel = !mode ? "<span></span>"
     : filter ? `<button type="button" class="rep-label mode" data-filter-mode="${escape(mode)}" title="Show only ${escape(mode)}">${escape(mode)}</button>`
     : `<span class="rep-label mode">${escape(mode)}</span>`;
@@ -224,7 +252,7 @@ function card({ href, label, picture, troops = "", map, mapId = null, length = "
     <div class="rep-labels">${mapLabelMarkup}${length ? `<span class="rep-label length">${length}</span>` : "<span></span>"}${modeLabel}</div>
     <div class="rep-players">${matchup(players, Boolean(filter), filter?.player)}</div>
     ${time ? `<time class="rep-age" datetime="${new Date(time).toISOString()}" title="${escape(title)}"><span>${ago(time)}</span><span aria-hidden="true">·</span><span class="rep-date">${when(time)}</span></time>` : ""}
-    <div class="rep-actions"><a class="rep-play" href="${href}"${attrs} aria-label="${label}">${icons.play(11)}Play</a>${actions}</div>
+    <div class="rep-actions">${playButton ?? `<a class="rep-play" href="${href}"${attrs} aria-label="${label}">${icons.play(11)}Play</a>`}${actions}</div>
     ${corner}
   </article>`;
 }
@@ -267,6 +295,7 @@ function showPage(key, title, html) {
   if (fresh) {
     leaving?.();
     leaving = null;
+    reserveScroll(0);
     site.innerHTML = html;
     shown = key;
     scrollTo(0, 0);
@@ -277,7 +306,7 @@ function showPage(key, title, html) {
 const TABS = [["", "Replays"], ["leaderboard", "Leaderboard"], ["drafting", "Drafting"]];
 const header = (wide = false, active = null) =>
   `<header class="site-header${wide ? " wide" : ""}"><div><a class="brand" href="${root}">${icons.logo}<span>War of Dots Replays</span></a>
-    <nav class="site-nav" aria-label="Site">${TABS.map(([path, text]) => `<a href="${root}${path}"${path === active ? ' aria-current="page"' : ""}>${text}</a>`).join("")}</nav>
+    <nav class="site-nav" aria-label="Site">${TABS.map(([path, text]) => `<a href="${root}${path}${path === "drafting" && draftMode ? `?${draftMode}=1` : ""}"${path === active ? ' aria-current="page"' : ""}>${text}</a>`).join("")}</nav>
     <span class="storage" id="storage"></span></div></header>`;
 async function showStorage() {
   const list = await listReplays().catch(() => []);
@@ -421,7 +450,7 @@ function searchBox(key) {
 /// Shows a list's chosen player and map as chips in its search box.
 function showChips(key) {
   const state = lists[key].state;
-  const chips = [state.player && ["player", state.player], state.map && ["map", state.map.name]].filter(Boolean);
+  const chips = [state.player && ["player", state.player], state.map && ["map", mapCodeLabel(state.map.id, state.map.name)]].filter(Boolean);
   $(`#${key}-chips`).innerHTML = chips.map(([kind, name]) =>
     `<button type="button" class="filter-chip" data-unfilter="${kind}" aria-label="Remove the ${kind} filter ${escape(name)}" title="Remove this filter"><span class="filter-chip-name">${escape(name)}</span><span aria-hidden="true">×</span></button>`).join("");
   $(`#${key}-search-clear`).hidden = !(state.query || chips.length);
@@ -469,9 +498,10 @@ function wireSearch(key) {
       return items.length ? `<div class="suggestion-group" role="group" aria-label="${title}"><div class="suggestion-heading" aria-hidden="true">${title} (${items.length})</div>${items.map(([item, index]) => option(item, index)).join("")}</div>` : "";
     }).join("");
     list.innerHTML = groups || '<div class="suggestion-empty" role="status">No players or maps match these filters.</div>';
+    fitFilterPopup(input.closest(".search"), panel);
     if (found.active >= 0) {
       input.setAttribute("aria-activedescendant", `${key}-suggestion-${found.active}`);
-      $(`#${key}-suggestion-${found.active}`)?.scrollIntoView({ block: "nearest" });
+      revealOption(list, $(`#${key}-suggestion-${found.active}`));
     } else input.removeAttribute("aria-activedescendant");
   };
   const refresh = async () => {
@@ -508,6 +538,7 @@ function wireSearch(key) {
     clearTimeout(found.timer);
     found.timer = setTimeout(refresh, 150);
   };
+  lists[key].refreshSuggestions = () => { if (!panel.hidden) void refresh(); };
   input.onfocus = () => void refresh();
   input.onblur = () => close();
   input.onkeydown = (event) => {
@@ -547,7 +578,7 @@ function wireSearch(key) {
     Object.assign(state, { query: "", player: null, map: null });
     search("");
     close();
-    input.focus();
+    input.focus({ preventScroll:true });
   };
 }
 const leading = (item, text) => (item.name.toLowerCase().startsWith(text) ? 0 : 1);
@@ -555,11 +586,14 @@ const leading = (item, text) => (item.name.toLowerCase().startsWith(text) ? 0 : 
 async function suggestMine(query) {
   const [list, maps] = await Promise.all([listReplays().catch(() => []), publishedMaps()]);
   knownMaps = maps;
+  return localSuggestions(query,list,maps,home);
+}
+function localSuggestions(query,list,maps,state) {
   const text = query.toLowerCase();
   const players = new Map(),
     places = new Map();
   for (const r of list) {
-    if (keepMine(r, "player"))
+    if (keepLocal(state,r, "player"))
       r.players.forEach((full, side) => {
         const name = baseName(full);
         if (!name.toLowerCase().includes(text)) return;
@@ -571,7 +605,7 @@ async function suggestMine(query) {
       });
     const id = mapIdentity(r.mapKey, maps);
     const name = mapLabelOf(r, maps);
-    if (!id || !keepMine(r, "map") || !name.toLowerCase().includes(text)) continue;
+    if (!id || !keepLocal(state,r, "map") || !name.toLowerCase().includes(text)) continue;
     const item = places.get(id) ?? { kind: "map", id, name, count: 0, latest: 0, picture: r.custom ? r.thumb : identityPicture(id, maps), detail: r.custom ? "Custom" : "Vanilla" };
     item.count++;
     item.latest = Math.max(item.latest, r.added);
@@ -612,7 +646,7 @@ async function suggestAll(query) {
 function refsParam(query, maps) {
   const text = query.trim().toLowerCase();
   if (text.length < 2) return {};
-  const refs = new Set();
+  const refs = new Set(codeKeys(text));
   for (const file of maps) {
     if (!mapName(file, maps)?.toLowerCase().includes(text)) continue;
     for (const key of mapKeys(`vanilla:${file}`, maps)) refs.add(key.slice(8));
@@ -633,12 +667,21 @@ function sharedFilters(s, maps) {
 
 /// A list's search and filters in one row, as the replay browser of More of Dots has them.
 function toolbar(key, state) {
+  const drafting = key === "draftAll";
+  const mode = drafting
+    ? dropdown(`${key}-team-size`, "Mode", [["all", "All"], ...["2v2", "3v3", "4v4", "5v5"].map(v => [v, v])],
+      [...state.modes][0] ?? "all", value => {
+        state.modes = new Set(value === "all" ? [] : [value]);
+        filtersChanged(key);
+      })
+    : checklist(`${key}-modes`, "Mode", MODES, state.modes, (value, on) => toggleFilter(key, "modes", value, on));
   return `<div class="toolbar" id="${key}-filters">
     ${searchBox(key)}
     <div class="filter-controls">
-      ${checklist(`${key}-modes`, "Mode", MODES, state.modes, (value, on) => toggleFilter(key, "modes", value, on))}
-      ${checklist(`${key}-maps`, "Map", MAP_KINDS, state.maps, (value, on) => toggleFilter(key, "maps", value, on))}
-      <div class="length-filter" role="group" aria-label="Length">
+      ${mode}
+      ${drafting ? "" : checklist(`${key}-maps`, "Map", MAP_KINDS, state.maps, (value, on) => toggleFilter(key, "maps", value, on))}
+      <div class="length-filter" role="group" aria-label="${drafting ? "Duration" : "Length"}">
+        ${drafting ? '<span class="dropdown-label">Duration</span>' : ""}
         <span class="length-value" id="${key}-min-label"></span>
         <span class="length-slider"><span class="length-track"></span><span class="length-fill" id="${key}-fill"></span>
           <input type="range" id="${key}-min" min="0" max="${STEPS}" step="1" value="0" aria-label="Shortest length">
@@ -659,12 +702,12 @@ const lists = {
 };
 const secondsOf = (r) => Math.floor(r.frames / 30);
 /// Whether one of the visitor's replays passes the filters, leaving out one when asked.
-const keepMine = (r, omit) =>
-  (omit === "modes" || allows(home.modes, r.mode)) && (omit === "maps" || allows(home.maps, kindOf(r)))
-  && secondsOf(r) >= home.min && (home.max === null || secondsOf(r) <= home.max)
-  && (omit === "player" || !home.player || r.players.some((name) => samePlayer(name, home.player)))
-  && (omit === "map" || !home.map || mapIdentity(r.mapKey, knownMaps) === home.map.id);
-const mapLabelOf = (r, maps) => (r.mapKey ? mapLabel(r.mapKey, maps) : r.custom ? "Custom map" : (mapName(r.mapRef, maps) ?? "Unknown map"));
+const keepLocal = (state, r, omit) =>
+  (omit === "modes" || allows(state.modes, r.mode)) && (omit === "maps" || allows(state.maps, kindOf(r)))
+  && secondsOf(r) >= state.min && (state.max === null || secondsOf(r) <= state.max)
+  && (omit === "player" || !state.player || r.players.some((name) => samePlayer(name, state.player)))
+  && (omit === "map" || !state.map || mapIdentity(r.mapKey, knownMaps) === state.map.id);
+const mapLabelOf = (r, maps) => r.draftLabel ? mapCodeLabel(r.mapKey,r.draftLabel) : (r.mapKey ? mapLabel(r.mapKey, maps) : r.custom ? "Custom map" : (mapName(r.mapRef, maps) ?? "Unknown map"));
 function filtersChanged(key) {
   lists[key].state.page = 0;
   showFilters(key);
@@ -681,9 +724,15 @@ function toggleFilter(key, group, value, on) {
 /// Shows a list's filters as its state has them.
 function showFilters(key) {
   const state = lists[key].state;
+  const size = $(`[data-dropdown="${key}-team-size"]`);
+  if (size) {
+    const value = [...state.modes][0] ?? "all";
+    size.querySelector("[data-current]").textContent = value === "all" ? "All" : value;
+    for (const item of size.querySelectorAll("[data-value]")) item.setAttribute("aria-checked", item.dataset.value === value);
+  }
   for (const [group, options] of [["modes", MODES], ["maps", MAP_KINDS]]) {
     const menu = $(`[data-dropdown="${key}-${group}"]`);
-    if (!menu) return;
+    if (!menu) continue;
     for (const item of menu.querySelectorAll("[data-value]")) item.setAttribute("aria-checked", modeChecked(state[group], item.dataset.value));
     $(`#${key}-${group}-value`).textContent = summary(state[group], options);
   }
@@ -745,24 +794,26 @@ function setBound(key, frames) {
   showFilters(key);
 }
 /// Page buttons around the current page, with the first and last.
-function pager(state, total, per, label) {
-  const pages = Math.ceil(total / per);
-  if (pages <= 1) return "";
-  const first = state.page * per;
-  const near = [...new Set([0, state.page - 1, state.page, state.page + 1, pages - 1])].filter((i) => i >= 0 && i < pages).sort((a, b) => a - b);
-  let numbers = "",
-    previous = -1;
-  for (const i of near) {
-    if (i > previous + 1) numbers += '<span class="page-gap" aria-hidden="true">…</span>';
-    numbers += `<button type="button" class="btn page-number" data-page="${i}" aria-label="Page ${i + 1}"${i === state.page ? ' aria-current="page"' : ""}>${i + 1}</button>`;
-    previous = i;
-  }
-  return `<nav class="pager" aria-label="${label}"><span class="note">Showing ${first + 1} to ${Math.min(total, first + per)} of ${total}</span><div>
-    <button type="button" class="btn" data-page="${state.page - 1}"${state.page === 0 ? " disabled" : ""}>Previous</button>${numbers}
-    <button type="button" class="btn" data-page="${state.page + 1}"${state.page === pages - 1 ? " disabled" : ""}>Next</button></div></nav>`;
-}
 const listHead = (key, title) => `<div class="section-head"><h2 id="${key}-title">${title}</h2><span class="section-count" id="${key}-count"></span></div>
   ${toolbar(key, lists[key].state)}`;
+// Shorter results can make the current scroll offset impossible. Reserve only
+// the current viewport, at commit time (after any network wait). Release the
+// extra space as the visitor scrolls back up, without forcing a scroll position.
+let reservedY = 0;
+function reserveScroll(y) {
+  if (reservedY === y) return;
+  reservedY = y;
+  site.style.minHeight = y ? `calc(100vh + ${y}px)` : "";
+}
+addEventListener("scroll", () => {
+  if (reservedY && scrollY < reservedY) reserveScroll(Math.max(0, scrollY));
+}, { passive:true });
+function replaceResults(host, markup) {
+  const rect = host.getBoundingClientRect();
+  if (rect.bottom >= 0 && rect.top < innerHeight) reserveScroll(Math.max(0, scrollY));
+  host.innerHTML = markup;
+}
+
 function wireList(key, onClick) {
   const state = lists[key].state;
   wireSearch(key);
@@ -890,11 +941,36 @@ const showTroops = (record) =>
     if (troops) for (const element of site.querySelectorAll(`[data-troops="${record.id}"]`)) element.innerHTML = troopLinesMarkup(troops);
   });
 
+function filterLocal(key, list, maps, perPage) {
+  const state = lists[key].state;
+  setBound(key, Math.max(0, ...list.map((r) => r.frames)));
+  const query = state.query.trim().toLowerCase();
+  const found = query ? list.filter((r) => [...r.players, r.name, mapLabelOf(r, maps)].some((text) => text.toLowerCase().includes(query))) : list;
+  const keep = (r, omit) => keepLocal(state,r,omit);
+  const count = (omit, value) => found.reduce((counts, r) => {
+    if (keep(r, omit)) counts[value(r)] = (counts[value(r)] ?? 0) + 1;
+    return counts;
+  }, {});
+  showCounts(key, { modes: count("modes", (r) => r.mode), maps: count("maps", kindOf) });
+  list = found.filter((r) => keep(r));
+  const order = {
+    newest: (a, b) => b.added - a.added,
+    oldest: (a, b) => a.added - b.added,
+    longest: (a, b) => b.frames - a.frames || b.added - a.added,
+    shortest: (a, b) => a.frames - b.frames || b.added - a.added,
+  };
+  list.sort(order[state.sort]);
+  const pages = Math.max(1, Math.ceil(list.length / perPage));
+  state.page = Math.min(state.page, pages - 1);
+  const first = state.page * perPage,
+    page = list.slice(first, first + perPage);
+  return { list, page, query };
+}
 async function renderMine() {
   const element = $("#mine");
   if (!element) return;
   let list = await listReplays().catch(() => []);
-  // Replays kept before the site read their match format get it once.
+  // Replays kept before the site read their match format get them once.
   const older = list.filter((r) => !("mapKey" in r));
   if (older.length) {
     const refreshed = await Promise.all(older.map((r) => refreshDetails(r).catch(() => r)));
@@ -904,27 +980,9 @@ async function renderMine() {
   if ($("#mine") !== element) return;
   const total = list.length;
   $("#mine-filters").hidden = !total;
-  setBound("mine", Math.max(0, ...list.map((r) => r.frames)));
-  const query = home.query.trim().toLowerCase();
-  const found = query ? list.filter((r) => [...r.players, r.name, mapLabelOf(r, maps)].some((text) => text.toLowerCase().includes(query))) : list;
-  const keep = keepMine;
-  const count = (omit, value) => found.reduce((counts, r) => {
-    if (keep(r, omit)) counts[value(r)] = (counts[value(r)] ?? 0) + 1;
-    return counts;
-  }, {});
-  showCounts("mine", { modes: count("modes", (r) => r.mode), maps: count("maps", kindOf) });
-  list = found.filter((r) => keep(r));
-  const order = {
-    newest: (a, b) => b.added - a.added,
-    oldest: (a, b) => a.added - b.added,
-    longest: (a, b) => b.frames - a.frames || b.added - a.added,
-    shortest: (a, b) => a.frames - b.frames || b.added - a.added,
-  };
-  list.sort(order[home.sort]);
-  const pages = Math.max(1, Math.ceil(list.length / perPage));
-  home.page = Math.min(home.page, pages - 1);
-  const first = home.page * perPage,
-    page = list.slice(first, first + perPage);
+  const filtered = filterLocal("mine",list,maps,perPage);
+  list = filtered.list;
+  const { page, query } = filtered;
   const mineCard = (r) => {
     const what = escape(r.players.join(" vs "));
     const removal = r.shared?.token ? "Remove from this browser and stop sharing" : "Remove from this browser";
@@ -946,11 +1004,11 @@ async function renderMine() {
       corner: `<button type="button" class="rep-round rep-remove" data-remove="${r.id}" aria-label="${removal}: ${what}" title="${removal}">${icons.close(14)}</button>`,
     });
   };
-  element.innerHTML = !total
+  replaceResults(element, !total
     ? '<p class="empty">No replays yet.</p>'
     : !page.length
       ? `<p class="empty">${query ? `No replays match “${escape(home.query)}”${isFiltered(home) ? " with these filters" : ""}.` : "No replays match these filters."}</p>`
-      : `<div class="cards">${page.map(mineCard).join("")}</div>${pager(home, list.length, perPage, "Your replay pages")}`;
+      : `<div class="cards">${page.map(mineCard).join("")}</div>${pager(home, list.length, perPage, "Your replay pages")}`);
   $("#mine-count").textContent = total ? (list.length === total ? counted(total) : `${list.length.toLocaleString("en-US")} of ${counted(total)}`) : "";
   fitNames();
   page.forEach((r) => r.troops || showTroops(r));
@@ -965,6 +1023,7 @@ let shownShared = new Map(),
   allTimer;
 /// Asks for the list once typing or dragging pauses.
 function renderAllSoon() {
+  ++allRequest; // Ignore earlier results during the debounce window.
   clearTimeout(allTimer);
   allTimer = setTimeout(() => void renderAll(), 200);
 }
@@ -984,7 +1043,7 @@ async function renderAll() {
   } catch (error) {
     if (ticket === allRequest && $("#all") === element) {
       element.removeAttribute("aria-busy");
-      element.innerHTML = `<p class="empty">${escape(error.message)} <button type="button" class="btn" data-retry>Try again</button></p>`;
+      replaceResults(element, `<p class="empty">${escape(error.message)} <button type="button" class="btn" data-retry>Try again</button></p>`);
     }
     return;
   }
@@ -1021,9 +1080,9 @@ async function renderAll() {
     });
   };
   $("#all-count").textContent = counted(data.total);
-  element.innerHTML = data.replays.length
+  replaceResults(element, data.replays.length
     ? `<div class="cards">${data.replays.map(sharedCard).join("")}</div>${pager(s, data.total, allPerPage, "All replay pages")}`
-    : `<p class="empty">${s.query.trim() || isFiltered(s) ? "No shared replays match." : "No replays have been shared yet."}</p>`;
+    : `<p class="empty">${s.query.trim() || isFiltered(s) ? "No shared replays match." : "No replays have been shared yet."}</p>`);
   fitNames();
 }
 /// Saves a shared replay as a file named after its players.
@@ -1341,20 +1400,126 @@ async function showLeaderboard() {
 // The Drafting page, loaded the first time it is opened.
 let draftingPage = null;
 async function showDrafting() {
+  const matches = await import("./drafting/matches.js");
+  if (new URLSearchParams(location.search).has("match")) {
+    const href = location.href;
+    const id = new URL(href).searchParams.get("match");
+    const games = await matches.pastGames().catch(() => []);
+    const selected = games.find(game => String(game.id) === id);
+    const file = selected && await matches.attachment(selected);
+    if (href !== location.href) return;
+    if (!file) return notFound("This replay is unavailable.");
+    const name = await addFile(new File([file.blob],`draft-${id}.rep`));
+    enterPlayer(matches.address().slice(root.length));
+    return player().loadReplay(name,matches.teamMap(selected,file));
+  }
+  lists.draftAll ??= {state:listState()};
   const fresh = showPage("drafting", "Drafting · War of Dots Replays",
-    `${header(true, "drafting")}<main class="site-drafting" id="drafting"><p class="empty">Loading the drafting board.</p></main>`);
+    `${header(true, "drafting")}<main class="site-drafting"><div id="drafting"><p class="empty">Loading the drafting board.</p></div>
+    <section class="stack rs-replays">${listHead("draftAll","Past matches")}
+      <div id="draftAll">Loading games…</div></section><div id="draft-stats"></div></main>`);
   if (!fresh) return;
   const element = $("#drafting");
   try {
     draftingPage ??= import("./drafting/page.js");
     const page = await draftingPage;
     if ($("#drafting") !== element) return;
-    page.mount(element);
+    page.mount(element, games => showDraftReplays(matches,games));
     leaving = page.unmount;
   } catch {
     draftingPage = null;
     if ($("#drafting") === element) element.innerHTML = '<p class="empty">The drafting board could not be loaded. Reload the page to try again.</p>';
   }
+}
+
+async function showDraftReplays(matches,games) {
+  const host = $("#draftAll");
+  if (!host) return;
+  const href = location.href;
+  const key = "draftAll", per = allPerPage, title = "Past matches";
+  const maps = knownMaps = await publishedMaps();
+  const records = await Promise.all(games.map(async game => {
+    const file = await matches.summary(game).catch(() => null);
+    const custom = !game.map.startsWith("vanilla:");
+    return {game,file,custom,
+      name:file?.name ?? "", thumb:file?.thumb || matches.picture(game) || identityPicture(game.map,maps),
+      draftLabel:game.label, added:game.saved, mapKey:game.map, frames:file?.frames || 0,
+      players:game.players.map(p=>p.name), mode:matches.draftMode(game.players)};
+  }));
+  if (host !== $("#draftAll") || href !== location.href) return;
+  matches.resetMapLabels();
+  const covers = document.querySelectorAll("#draft-stats .rs-map-image");
+  for (const img of covers) {
+    const group = records.filter(r => r.game.map === img.dataset.map);
+    const source = group.find(r => r.file) ?? group[0];
+    if (source) void matches.showMap(img, source.game, source.file);
+  }
+  function captainLine(game) {
+    const teams = ["Blue", "Red"].map((colour, team) => {
+      const name = game.players.find(p => p.team === team && p.captain)?.name;
+      const won = game.winner === team;
+      const outcome = won ? ", winner" : "";
+      const label = escape(`${colour} captain: ${name || "unknown"}${outcome}`);
+      return `<span class="rs-captain${won ? " rs-winner" : ""}" role="img" aria-label="${label}" title="${label}">
+        <i></i><bdi>${escape(name || "?")}</bdi>
+      </span>`;
+    });
+    return `<div class="rs-captains" role="group" aria-label="${game.winner == null ? "Captains, winner unknown" : "Captains"}">${teams.join("")}</div>`;
+  }
+  function draftCard(r) {
+    const {game,file} = r;
+    const action = (name,body,cls="rep-play") => `<button class="${cls}" data-game="${game.id}" data-command="${name}" title="${name}" aria-label="${name}">${body}</button>`;
+    const replay = card({href:matches.address(game.id), label:"Play "+escape(mapLabelOf(r,maps)),
+      picture:r.thumb, map:mapLabelOf(r,maps), mapId:r.mapKey, filter:state, players:r.players, mode:r.mode, time:r.added,
+      length:file ? lengthOf(r.frames) : "No replay",
+      playButton:file ? null : game.sharedId ? "<span>Unavailable</span>" : action("Attach replay","Attach .rep"),
+      actions:file ? action("Download",icons.download,"rep-round")+action("Copy link",icons.link,"rep-round") : "",
+      corner:!file?.remote && !game.sharedId && file ? action("Replace replay",icons.file(16),"rep-round rep-remove") : ""});
+    return `<div class="rs-game">${replay}${captainLine(game)}</div>`;
+  }
+  async function command(event) {
+    const button = event.target.closest("[data-game]");
+    if (!button) return;
+    const {game,file} = records.find(r=>String(r.game.id)===button.dataset.game);
+    switch (button.dataset.command) {
+      case "Download":
+        try { return downloadKept({ ...await matches.attachment(game), players:game.players.map(p=>p.name) }); }
+        catch { return toast("Could not download this replay."); }
+      case "Copy link": return void copy(Promise.resolve(new URL(matches.address(game.id),location.origin).href)).then(()=>toast("Match link copied."),()=>toast("Could not copy link."));
+    }
+    const input = Object.assign(document.createElement("input"),{type:"file",accept:".rep"});
+    input.onchange = async () => {
+      if (!input.files.length) return;
+      try {
+        await matches.attach(game,input.files[0]);
+        if (location.href === href) await showDraftReplays(matches,games);
+      } catch (error) { toast(error.message); }
+    };
+    input.click();
+  }
+  const state = lists[key].state;
+  lists[key].suggest = query => localSuggestions(query,records,maps,state);
+  lists[key].render = () => {
+    const {list,page} = filterLocal(key,records,maps,per);
+    $("#draftAll-count").textContent = list.length + (list.length === 1 ? " game" : " games");
+    replaceResults(host, page.length ? `<div class="cards">${page.map(draftCard).join("")}</div>${pager(state,list.length,per,title)}`
+      : `<p class="empty">${records.length ? "No games match these filters." : "No games saved here yet."}</p>`);
+    fitNames();
+    const pictures = host.querySelectorAll(".rep-picture");
+    page.forEach(({game,file},i) => {
+      void matches.thumbnail(game,file).then(src => {
+        const box = pictures[i];
+        if (!src || !box?.isConnected) return;
+        const img = box.querySelector("img") ?? document.createElement("img");
+        img.className = "rep-thumb";
+        img.alt = "";
+        img.src = src;
+        box.prepend(img);
+      }).catch(() => {}); // Keep the original map picture if a starting view is unavailable.
+    });
+  };
+  wireList(key,command);
+  lists[key].render();
 }
 
 // Watching.
@@ -1521,8 +1686,24 @@ addEventListener("drop", (event) => {
 
 // Pasting a link anywhere on a page outside a field opens it, as does pasting copied files.
 addEventListener("paste", (event) => {
-  if (view !== "page" || event.target.closest?.("input, textarea")) return;
+  if (view !== "page" || event.defaultPrevented) return;
   const files = [...(event.clipboardData?.files ?? [])];
+  if (shown === "drafting") {
+    // Take the files while clipboard access is live. An image may come with
+    // alternate encodings, HTML or a URL, but it is a single lobby import.
+    const items = [...(event.clipboardData?.items ?? [])];
+    const images = [...new Set([...files, ...items.filter(i => i.kind === "file").map(i => i.getAsFile())])]
+      .filter(f => f && (f.type.startsWith("image/") || /\.(png|jpe?g|webp|bmp)$/i.test(f.name)))
+      .sort((a,b) => Number(b.type === "image/png") - Number(a.type === "image/png"));
+    if (images.length) {
+      if (!document.querySelector("dialog[open], .dr-dialog")) {
+        event.preventDefault();
+        void draftingPage?.then(page => page.pasteLobby(images));
+      }
+      return;
+    }
+  }
+  if (event.target.closest?.("input, textarea, [contenteditable=true]")) return;
   const text = event.clipboardData?.getData("text") ?? "";
   if (files.length) void keepFiles(files);
   else if (/^https?:\/\/\S+$/.test(text.trim())) void openLink(text);
@@ -1530,6 +1711,15 @@ addEventListener("paste", (event) => {
   event.preventDefault();
 });
 
+onMapCodesChanged(() => {
+  for (const [key, list] of Object.entries(lists)) {
+    if (!document.getElementById(key + "-search") || !list.render) continue;
+    showChips(key);
+    list.render();
+    list.refreshSuggestions?.();
+  }
+});
+
 // Older links name a replay file to play: ?replay=<url>. The player opens those itself.
 if (new URLSearchParams(location.search).has("replay")) enterPlayer("");
-else void route();
+else void initMapCodes().then(route);

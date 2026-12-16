@@ -1,3 +1,4 @@
+import { mapCodeLabel } from "../shared/map-codes.js";
 // Sharing and downloading the replays kept in this browser, for the site's pages
 // and the play page. A replay is uploaded the first time it is shared; its link
 // preview then gets a picture drawn here (card.js).
@@ -162,7 +163,7 @@ export function mapIdentity(key, maps) {
 }
 /// A map's label: "Fahero 12", or "#" and the start of a custom map's hash.
 export function mapLabel(key, maps) {
-  if (key?.startsWith("custom:")) return `#${key.slice(7, 17)}`;
+  if (key?.startsWith("custom:")) return mapCodeLabel(key, `#${key.slice(7, 17)}`);
   return (key && mapName(key.slice(8), maps)) ?? "Unknown map";
 }
 /// The keys replays can give the map of this identity.

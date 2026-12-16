@@ -117,7 +117,7 @@ function filtersOf(params) {
     map: keysOf(params.get("map"), MAX_KEYS),
     query,
     hash,
-    named: keysOf(params.get("refs")?.toLowerCase(), MAX_KEYS).map(vanillaKey),
+    named: keysOf(params.get("refs")?.toLowerCase(), MAX_KEYS).map(ref => /^custom:[0-9a-f]{64}$/.test(ref) ? ref : vanillaKey(ref)),
     min: seconds(params.get("min")),
     max: seconds(params.get("max")),
   };
@@ -153,8 +153,8 @@ function conditions(f, omit) {
     const either = [`players ${LIKE}`];
     values.push(like(f.query));
     if (f.named.length) {
-      either.push(`map_key IN (${marks(f.named)})`);
-      values.push(...f.named);
+      either.push(`map_key IN (SELECT value FROM json_each(?))`);
+      values.push(JSON.stringify(f.named));
     }
     if (f.hash) {
       either.push("map_key LIKE ?");
@@ -236,8 +236,8 @@ export async function suggest(env, params) {
   const mapWhere = [],
     mapValues = [];
   if (f.named.length) {
-    mapWhere.push(`map_key IN (${marks(f.named)})`);
-    mapValues.push(...f.named);
+    mapWhere.push(`map_key IN (SELECT value FROM json_each(?))`);
+    mapValues.push(JSON.stringify(f.named));
   }
   if (f.hash) {
     mapWhere.push("map_key LIKE ?");

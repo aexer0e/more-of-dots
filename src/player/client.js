@@ -135,14 +135,14 @@ export function initializeEngine(canvas, handlers) {
   });
   return renderer;
 }
-export async function loadReplay(path) {
+export async function loadReplay(path, draftTeams = null) {
   player.ready = false;
   renderer.invalidate();
   await frames.idle();
   await ready;
   // The worker draws the first frame while opening, so it needs the real
   // canvas size; otherwise that frame is a stretched 300x150 placeholder.
-  player.info = await call("open", { path, options: { ...player.options }, width, height });
+  player.info = await call("open", { path, draftTeams, options: { ...player.options }, width, height });
   player.ready = true;
   player.frame = 0;
 }

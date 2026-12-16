@@ -1,3 +1,4 @@
+import { onMapCodesChanged } from "../../shared/map-codes.js";
 // The Drafting page. Free-for-all maps for ten are often played as five against five,
 // with captains drafting the players. The page shows a 10-player map as the game draws
 // it at the start of a match; clicking a player's land puts them on team 1 (blue), then
@@ -5,6 +6,11 @@
 // Names are set in the list beside the map, or by clicking a name on the map. The wheel
 // zooms the map as the replay player zooms it, and dragging moves it.
 import "./drafting.css";
+import { readLobby } from "./lobby.js";
+import { canRecord } from "./stats.js";
+import { ICONS } from "./icons.js";
+import { journal } from "./results.js";
+
 import { drawMiniDot, usesDots } from "../../shared/unit-art.js";
 import { SIDE_HEX, SIDE_LABELS } from "../../shared/sides.js";
 import { COLOURS, FFA_SIZES, emptyDraft, ffaMaps, forgetUpload, keepUpload, lastMap, loadDraft, mapLayout, readUpload, saveDraft, savedUploads } from "./model.js";
@@ -18,22 +24,35 @@ const TEAMS = [
   { name: "Team 1", label: "Blue", colour: "#3d6bff", fill: "rgba(30, 80, 255, 0.42)", hover: "rgba(30, 80, 255, 0.24)" },
   { name: "Team 2", label: "Red", colour: "#ff3d3d", fill: "rgba(255, 20, 20, 0.42)", hover: "rgba(255, 20, 20, 0.24)" },
 ];
-const svg = (paths, size = 14) =>
-  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="--size:${size}px" aria-hidden="true">${paths}</svg>`;
-const ICONS = {
-  map: svg('<path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z"/><path d="M9 3v15M15 6v15"/>'),
-  close: svg('<path d="m6 6 12 12M18 6 6 18"/>'),
-};
-
 let element = null;
 let state = null;
 
-export function mount(target) {
+export function mount(target, showReplays) {
   element = target;
+  const unsubscribe = onMapCodesChanged(() => {
+    const selected = element.querySelector(".dr-map-button b");
+    if (selected && state.entry) selected.textContent = state.entry.label;
+    for (const item of element.querySelectorAll("[data-pick]")) {
+      item.querySelector(".dr-map-title").textContent = picked(item.dataset.pick)[0]?.label ?? "";
+    }
+    state.results?.refreshLabels();
+  });
   // `lists`: the maps of each free-for-all size, by size, once loaded; `tab`: the map
   // picker's tab, a size or "file".
-  state = { started: false, lists: {}, uploads: [], tab: 10, uploadError: null, uploading: false, entry: null, entryTab: 10, view: null, error: null, draft: emptyDraft(), opposingOnly: false, hover: null, picking: false, editing: null, labels: [], zoom: { zoom: 1, x: 0, y: 0 }, drag: null, dragged: false };
+  state = { unsubscribe, started: false, lists: {}, uploads: [], tab: 10, uploadError: null, uploading: false, entry: null, entryTab: 10, view: null, error: null, draft: emptyDraft(), opposingOnly: true, hover: null, picking: false, editing: null, labels: [], zoom: { zoom: 1, x: 0, y: 0 }, drag: null, dragged: false };
   element.addEventListener("click", onClick);
+  {
+    const current = state;
+    state.stats = document.getElementById("draft-stats");
+    state.stats.addEventListener("click",onClick);
+    state.results = journal(games => {
+      if (state !== current) return;
+      state.stats.innerHTML = state.results.stats();
+      void showReplays(games);
+    });
+    void state.results.refresh();
+    addEventListener("focus", state.results.refresh);
+  }
   element.addEventListener("input", onInput);
   element.addEventListener("pointermove", onPointer);
   element.addEventListener("pointerleave", onLeave, true);
@@ -51,6 +70,11 @@ export function mount(target) {
   void start();
 }
 export function unmount() {
+  state?.unsubscribe();
+  state?.results?.close();
+  state?.results?.dispose();
+  state?.stats?.removeEventListener("click",onClick);
+  if (state?.results) removeEventListener("focus", state.results.refresh);
   removeEventListener("resize", draw);
   removeEventListener("keydown", onEscape);
   element?.removeEventListener("click", onClick);
@@ -101,6 +125,9 @@ async function start() {
 }
 
 async function choose(entry, tab = state.tab) {
+  state.results?.close();
+  state.importing = null;
+  state.importNote = "";
   Object.assign(state, { entry, entryTab: tab, view: null, error: null, draft: loadDraft(entry.key), picking: false, editing: null, hover: null, zoom: { zoom: 1, x: 0, y: 0 } });
   saveDraft(entry.key, state.draft, tab);
   render();
@@ -152,6 +179,7 @@ function page() {
         ${entry?.picture ? `<img src="${escape(entry.picture)}" alt="">` : `<span class="dr-map-blank">${ICONS.map}</span>`}
         <span><small>Map</small><b>${escape(entry?.label ?? (started ? "Choose a map" : "Loading maps"))}</b></span>
       </button>
+      ${state.results ? `<button type="button" class="btn btn-primary" data-result="record"${state.view && canRecord(state.draft, playing()) ? "" : ' disabled'}>Record result</button>` : ""}
       <button type="button" class="dr-borders" role="switch" aria-checked="${state.opposingOnly}" data-act="opposing-borders"
         title="Hide borders between teammates and around unassigned players"${state.view ? "" : " disabled"}>
         Only show borders between opposing teams
@@ -173,16 +201,19 @@ function board() {
 `
     : `<p class="empty">${escape(state.error ?? "Drawing the map as the game shows it.")}</p>`;
   const outlined = usesDots(state.view?.units.length);
-  return `<div class="dr-board${outlined ? " outlined" : ""}"><aside class="dr-side">${roster()}${teamsPanel()}</aside><div class="dr-map">${map}
-    ${state.view ? `<p class="dr-hint">Click a player's land to put them on Blue, then Red, then no team. Click a name to rename the player. Scroll to zoom and drag to move the map.</p>` : ""}</div></div>`;
+  return `<div class="dr-board${outlined ? " outlined" : ""}"><aside class="dr-side">${roster()}${teamsPanel()}</aside><div class="dr-map">${map}</div></div>`;
 }
 
 // The ten colours: their names, and each one's team, which a click on its tag changes.
 function roster() {
   const sides = state.draft.sides;
-  const latest = (state.entry?.players?.length ?? 0) >= 2;
   return `<section class="dr-panel" aria-label="Players">
-    <header><h2>Players</h2>${latest ? `<button type="button" class="dr-link" data-act="fill" title="Use the players of the newest shared replay on this map">Fill from replay</button>` : ""}</header>
+    <header><h2>Players</h2></header>
+    <div class="dr-import">
+      <button type="button" class="dr-link" data-act="screenshot"${!state.view || state.importing ? " disabled" : ""}>Import screenshot</button> or paste an image
+      <input type="file" hidden data-lobby accept="image/*">
+      <div role="status">${escape(state.importNote || "Full lobby or cropped player list")}</div>
+    </div>
     <ol class="dr-players">${playing().map((colour) => {
       const t = sides[colour];
       return `<li style="--side:${SIDE_HEX[colour]}${t === null ? "" : `;--team:${TEAMS[t].colour}`}"${t === null ? "" : ` class="on-team"`}>
@@ -454,11 +485,14 @@ function onLeave(event) {
 
 function onClick(event) {
   const target = event.target;
+  const result = target.closest("[data-result], .rs-board [data-page]");
+  if (result) return state.results.click(result, state.entry, state.draft, playing());
   if (state.dragged) {
     state.dragged = false;
     if (target.closest("canvas[data-map]")) return;
   }
   const act = target.closest("[data-act]");
+  if (act?.dataset.act === "screenshot") return element.querySelector("[data-lobby]").click();
   if (act?.dataset.act === "close-maps" && (target === act || act.tagName === "BUTTON")) {
     state.picking = false;
     return render();
@@ -485,6 +519,7 @@ function onClick(event) {
       state.tab = state.entry ? state.entryTab : state.tab;
       state.uploadError = null;
       render();
+      element.querySelector(".dr-dialog .dr-icon")?.focus();
       if (state.tab !== "file" && !state.lists[state.tab]) {
         const tab = state.tab;
         void loadList(tab).then(() => state?.picking && state.tab === tab && render());
@@ -501,11 +536,6 @@ function onClick(event) {
       return draw();
     }
     if (what === "clear") return update({ ...state.draft, sides: new Array(COLOURS).fill(null) });
-    if (what === "fill") {
-      const names = [...state.draft.names];
-      state.entry.players.slice(0, COLOURS).forEach((name, side) => (names[side] = name.replace(/\s*\[[^\]]*\]$/, "").slice(0, 24)));
-      return update({ ...state.draft, names });
-    }
     if (what === "upload") return element.querySelector(".dr-file")?.click();
     if (what === "forget") {
       const key = act.dataset.key;
@@ -552,7 +582,47 @@ async function upload(files) {
   if (first && !failed.length) return void choose(first, "file");
   render();
 }
+export function pasteLobby(images) {
+  if (!state?.view || state.picking || document.querySelector("dialog[open]")) return;
+  void importNames(images[0], images.slice(1));
+}
+
+async function importNames(file, alternatives = []) {
+  if (!file || !state.view || state.importing) return;
+  const request = state.importing = {};
+  const before = state.draft.names;
+  state.importNote = "Reading names on this device…";
+  render();
+  try {
+    let rows;
+    for (const candidate of [file, ...alternatives]) {
+      try { rows = await readLobby(candidate); }
+      catch { continue; }
+      if (rows.length) break;
+    }
+    if (!rows) throw Error();
+    if (state?.importing !== request) return;
+    const names = [...state.draft.names];
+    const active = playing();
+    let count = 0;
+    for (const [side, name] of rows) {
+      if (!active.includes(side) || names[side] !== before[side]) continue;
+      names[side] = name;
+      count++;
+    }
+    state.importing = null;
+    state.importNote = count ? `Filled ${count} of ${active.length}. Check the names below.` : "No matches. Try a clearer crop with dots and names.";
+    if (count) return update({ ...state.draft, names });
+  } catch {
+    if (state?.importing !== request) return;
+    state.importing = null;
+    state.importNote = "Could not read this image. Try a PNG screenshot.";
+  }
+  render();
+}
+
 function onFiles(event) {
+  if (event.target.matches("[data-lobby]")) return void importNames(event.target.files[0]);
   if (!event.target.classList?.contains("dr-file")) return;
   const files = [...event.target.files];
   event.target.value = "";

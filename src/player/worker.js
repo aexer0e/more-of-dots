@@ -39,6 +39,7 @@ self.onmessage = async ({ data }) => {
         canvas.width = data.width;
         canvas.height = data.height;
       }
+      player.draftTeams = data.draftTeams;
       await loadReplay(data.path);
       const { path, lastFrame, complete, frameNumbers } = player.info;
       reply(data.id, {

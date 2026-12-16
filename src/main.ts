@@ -1,3 +1,4 @@
+import { initMapCodes, mapCodeLabel, onMapCodesChanged } from "./shared/map-codes.js";
 import { invoke, exampleMode } from "./platform";
 import { installReplayDrop, openAddReplays } from "./replays/add";
 import { exportBusy, openExportSetup } from "./replays/export";
@@ -694,7 +695,7 @@ function replayFilterRecord(replay: ReplayBrowserItem): ReplayFilterRecord {
     matchType: replayMatchType(replay), durationSeconds: Number(replay.durationSeconds) || 0,
     modified: Number(replay.modified) || 0, teams: replay.players.map(player => player.teamIndex),
     winnerTeam: replay.players.find(player => player.winner)?.teamIndex ?? -1,
-    isDraw: replay.draw, mapKey: replay.mapKey ?? null, mapLabel: replay.mapLabel ?? "Unknown map",
+    isDraw: replay.draw, mapKey: replay.mapKey ?? null, mapLabel: mapCodeLabel(replay.mapKey, replay.mapLabel ?? "Unknown map"),
     mapSource: replay.eventLabel === "Custom" ? "custom" : "vanilla",
     variant: replayVariant(replay),
     thumbnailKey: replay.thumbnailKey, thumbnailDataUrl: replay.thumbnailDataUrl,
@@ -1113,7 +1114,7 @@ function updateBrowserFilterUi() {
   const chipRow = document.querySelector<HTMLElement>("#activeReplayFilters");
   const chips: string[] = [];
   const chip = (kind: string, label: string) => `<button type="button" class="active-filter-chip" data-clear-filter="${kind}" title="${escapeHtml(label)}" aria-label="Clear ${escapeHtml(label)} filter"><span class="active-filter-name">${escapeHtml(label)}</span><span aria-hidden="true">×</span></button>`;
-  if (browserSelectedMap) chips.push(chip("map", `Map: ${browserSelectedMap.label}`));
+  if (browserSelectedMap) chips.push(chip("map", `Map: ${mapCodeLabel(browserSelectedMap.key, browserSelectedMap.label)}`));
   if (browserSelectedPlayer) chips.push(chip("player", `Player: ${browserSelectedPlayer}`));
   if (chipRow) {
     const markup = chips.length ? `<div class="replay-filter-inline">${chips.join("")}</div><details id="replayFilterOverflow" class="replay-filter-overflow"><summary aria-label="Show ${chips.length} active map and player ${chips.length === 1 ? "filter" : "filters"}">${chips.length} ${chips.length === 1 ? "filter" : "filters"}<span aria-hidden="true">▾</span></summary><div class="replay-filter-popover">${chips.join("")}</div></details>` : "";
@@ -1213,7 +1214,7 @@ function renderReplayCard(replay: ReplayBrowserItem, replayIndex: number): strin
     scoreDelta === null
       ? ""
       : `<div class="replay-label elo-delta ${scoreDelta > 0 ? "is-gain" : "is-loss"}">${escapeHtml(formatScoreDelta(scoreDelta))}</div>`;
-  const mapLabel = replay.mapLabel ?? "Unknown map";
+  const mapLabel = mapCodeLabel(replay.mapKey, replay.mapLabel ?? "Unknown map");
   const mapButton = replay.mapKey
     ? `<button type="button" class="replay-label replay-filter-label" data-filter-kind="map" data-filter-value="${escapeHtml(replay.mapKey)}" data-filter-label="${escapeHtml(mapLabel)}" aria-label="Filter by map ${escapeHtml(mapLabel)}" aria-pressed="${browserSelectedMap?.key === replay.mapKey}"><span>${escapeHtml(mapLabel)}</span></button>`
     : `<span class="replay-label unknown-map">Unknown map</span>`;
@@ -2594,6 +2595,7 @@ async function loadBrowserReplays(
     const [payload] = await Promise.all([
       invoke<ReplayBrowserPayload>("list_replays", { offset: 0, limit: 0 }),
       loadStoredTroopLines(),
+      mapCodesReady,
     ]);
     const replays = payload.replays;
     const nextSignature = replayListSignature(replays);
@@ -2669,6 +2671,13 @@ function base64ToBytes(data: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
+  const mapCodesReady = initMapCodes();
+  onMapCodesChanged(() => {
+    if (browserPage === "replays" && browserReplays.length) {
+      applyBrowserSearch(true);
+      refreshBrowserSuggestions();
+    }
+  });
   renderReplayBrowser();
 
   if (!exampleMode) void initializeAppUpdater();

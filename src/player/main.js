@@ -416,9 +416,9 @@ $("seek").addEventListener("pointerleave", () => {
 });
 // A replay asked for while another is loading opens once that one is ready.
 let nextPath = null;
-async function openPath(path) {
+async function openPath(path, draftTeams = null) {
   if (opening) {
-    nextPath = path;
+    nextPath = { path, draftTeams };
     return;
   }
   opening = true;
@@ -426,7 +426,7 @@ async function openPath(path) {
   showScreen("loading");
   try {
     resize(false);
-    await loadReplay(path);
+    await loadReplay(path, draftTeams);
     sound.reset(player.info);
     const names = player.info.playerNames.filter(Boolean).join(" vs ");
     const file = path.split(/[\\/]/).pop();
@@ -453,7 +453,7 @@ async function openPath(path) {
     if (nextPath) {
       const path = nextPath;
       nextPath = null;
-      void openPath(path);
+      void openPath(path.path, path.draftTeams);
     }
   }
 }

@@ -28,6 +28,16 @@
   border-radius: var(--r-md);
   background: var(--surface);
 }
+#site .dr-toolbar [data-result="record"]:disabled {
+  background: var(--surface-2);
+  border-color: var(--line);
+  color: var(--muted);
+  opacity: 0.75;
+  cursor: default;
+  box-shadow: none;
+  transform: none;
+  transition: none;
+}
 .dr-map-button {
   display: inline-flex;
   align-items: center;
@@ -135,6 +145,13 @@
 .dr-link:disabled {
   color: var(--faint);
   cursor: default;
+}
+.dr-import {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
 }
 .dr-players {
   list-style: none;
@@ -310,11 +327,6 @@
   border-radius: var(--r-md);
   background: #000;
 }
-.dr-hint {
-  margin: 8px 0 0;
-  color: var(--faint);
-  font-size: var(--fs-sm);
-}
 .dr-label-edit {
   position: absolute;
   z-index: 4;
@@ -369,13 +381,23 @@
   margin-left: auto;
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 40px;
+  padding: 0;
+  flex: none;
+  height: 40px;
   border: 0;
   border-radius: var(--r-sm);
   background: none;
   color: var(--muted);
   cursor: pointer;
+}
+#site .dr-icon svg, .rs-dialog .dr-icon svg {
+  width: 20px;
+  height: 20px;
+}
+.dr-icon:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 .dr-icon:hover {
   background: var(--surface-2);

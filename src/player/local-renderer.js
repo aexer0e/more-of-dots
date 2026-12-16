@@ -133,7 +133,15 @@ export class Renderer extends NativeRenderer {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "low";
     for (const draw of this.draws) {
-      if (draw.type === "text") {
+      if (draw.type === "draft-land") {
+        ctx.beginPath();
+        for (const polygon of draw.polygons) {
+          polygon.forEach(([x,y],i) => i ? ctx.lineTo(x,y) : ctx.moveTo(x,y));
+          ctx.closePath();
+        }
+        ctx.fillStyle = draw.team === 0 ? "rgba(30,80,255,.35)" : "rgba(255,35,35,.35)";
+        ctx.fill("evenodd");
+      } else if (draw.type === "text") {
         this.drawText(draw, ox, oy, vw, vh);
       } else if (draw.type === "hudline" || draw.type === "huddot") {
         this.drawHud(draw, ox, oy, vw, vh);
@@ -177,7 +185,13 @@ export class Renderer extends NativeRenderer {
             // as on a 1920 map.
             ctx.lineWidth = Math.max(draw.width, 1) * Math.min(mw, 1920) / 1920;
             ctx.lineJoin = "round";
-            ctx.stroke();
+            if (draw.type === "allied-border") {
+              ctx.save();
+              ctx.lineCap = "round";
+              ctx.setLineDash([0, ctx.lineWidth * 2.6]);
+              ctx.stroke();
+              ctx.restore();
+            } else ctx.stroke();
           }
         }
       }

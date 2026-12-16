@@ -1,3 +1,4 @@
+import { mapHub, rememberMapCode } from '../../shared/map-codes.js';
 import { invoke } from '../../platform';
 import { cloneStoredMapRecord, normalizeMapData } from './mapCodec';
 import type { StoredMap } from './types';
@@ -8,12 +9,10 @@ function bytesToBase64(bytes: Uint8Array) {
   return btoa(binary);
 }
 
-/** Looks up maps shared in the game's map hub; it signs in to the game for us. */
-const MAP_HUB_API = 'https://wod-nations-map.moreofdots.workers.dev';
-
 /** A map from the game's map hub, in the game's own format. */
 export interface SharedMap {
   code: string;
+  mapHash?: string;
   title: string;
   author: string;
   date: number | null;
@@ -26,7 +25,7 @@ export interface SharedMap {
 export async function fetchSharedMap(code: string): Promise<SharedMap> {
   let response: Response;
   try {
-    response = await fetch(`${MAP_HUB_API}/v1/maps/${encodeURIComponent(code)}`);
+    response = await fetch(`${mapHub}/v1/maps/${encodeURIComponent(code)}`);
   } catch {
     throw new Error('The map hub could not be reached. Check your connection and try again.');
   }
@@ -94,7 +93,9 @@ export const mapStore = {
       : 'shared' in source
         ? { name, replayBase64: bytesToBase64(new TextEncoder().encode(JSON.stringify({ map: source.shared.map }))) }
         : { name, replayBase64: bytesToBase64(new Uint8Array(await source.file.arrayBuffer())) };
-    return cloneStoredMapRecord(await invoke<StoredMap>('import_map_from_replay', args));
+    const imported = await invoke<StoredMap>('import_map_from_replay', args);
+    if ('shared' in source) await rememberMapCode(source.shared);
+    return cloneStoredMapRecord(imported);
   },
 
   async deleteMany(fileNames: string[]) {

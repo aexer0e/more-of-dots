@@ -1,0 +1,6 @@
+export const mapHub: string;
+export function initMapCodes(): Promise<void>;
+export function onMapCodesChanged(listener: () => void): () => void;
+export function mapCodeLabel(key: string | null | undefined, fallback: string): string;
+export function codeKeys(query: string): string[];
+export function rememberMapCode(shared: {code:string; mapHash?:string; map:{map_surface:string}}): Promise<void>;

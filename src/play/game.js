@@ -544,7 +544,7 @@ export class Game {
     this.sound = new MatchSound(base);
   }
 
-  async load() {
+  async load({ startingRegions = false } = {}) {
     this.worker = new Worker(new URL("./engine-worker.js", import.meta.url), { type: "module" });
     const opened = new Promise((resolve, reject) => {
       this.worker.onmessage = ({ data }) => {
@@ -555,7 +555,7 @@ export class Game {
       this.worker.onerror = (event) => reject(new Error(event.message || "The game engine stopped."));
     });
     const setup = this.mode === "setup" && this.startFrame === 0;
-    this.worker.postMessage({ kind: "open", replay: this.replay, frame: this.startFrame, base: this.base, regions: setup });
+    this.worker.postMessage({ kind: "open", replay: this.replay, frame: this.startFrame, base: this.base, regions: setup || startingRegions });
     const result = await opened;
     this.worker.onmessage = ({ data }) => this.receive(data);
     await this.opened(result);
@@ -590,6 +590,7 @@ export class Game {
     }, 10);
     this.loop = this.loop.bind(this);
     requestAnimationFrame(this.loop);
+    if (startingRegions) return readRegions(result.regions);
   }
 
   /** Takes in a match the engine has opened: its static record, terrain and map. */

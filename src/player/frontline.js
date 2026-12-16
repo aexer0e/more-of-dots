@@ -83,8 +83,9 @@ function pushout(points, positions, cells = cellsOf(positions), radius = PUSH_RA
   });
 }
 
-// Drafting can restrict borders to sides assigned to different teams.
-export function frontLines(contours, dots, mapSize = [1600, 900], teams = null) {
+// Drafting restricts solid fronts to opposing teams. Playback can also
+// collect allied boundaries in the same pass for a separate dotted layer.
+export function frontLines(contours, dots, mapSize = [1600, 900], teams = null, allies = null) {
   // The simulator also exports the supply polygons after the native endpoint
   // extension. Restore their contour endpoints before finding shared edges.
   contours = contours.map((side, color) =>
@@ -160,7 +161,10 @@ export function frontLines(contours, dots, mapSize = [1600, 900], teams = null) 
   };
   for (let side = 0; side < contours.length; side++)
     for (let other = side + 1; other < contours.length; other++) {
-      if (teams && (teams[side] == null || teams[other] == null || teams[side] === teams[other])) continue;
+      if (teams && (teams[side] == null || teams[other] == null)) continue;
+      const allied = teams && teams[side] === teams[other];
+      if (allied && !allies) continue;
+      const output = allied ? allies : lines;
       contours[side].forEach((polygon, index) => {
         const shared = sharing[side][index].get(other);
         if (!shared) return;
@@ -170,8 +174,9 @@ export function frontLines(contours, dots, mapSize = [1600, 900], teams = null) 
           const set = sets[other][i];
           const mask = own.map((k) => set.has(k));
           if (mask.every(Boolean)) {
-            lines.push(adjust(polygon, true, [side, other]));
-            if (polygon.length > 2) moved(0, polygon.length - 1);
+            // Extending allied runs must not move endpoints of solid fronts.
+            output.push(adjust(allied ? polygon.map(p => [...p]) : polygon, true, [side, other]));
+            if (!allied && polygon.length > 2) moved(0, polygon.length - 1);
             continue;
           }
           const n = mask.length,
@@ -186,15 +191,16 @@ export function frontLines(contours, dots, mapSize = [1600, 900], teams = null) 
           if (starts[0] >= ends[0]) {
             // A run that wraps past the polygon's start is a copy in the game.
             const run = [...polygon.slice(starts.at(-1)), ...polygon.slice(0, ends[0])];
-            lines.push(adjust(run.map((p) => [...p]), false, [side, other]));
+            output.push(adjust(run.map((p) => [...p]), false, [side, other]));
             starts.pop();
             ends.shift();
           }
           // Other runs share the polygon's points, so extending their ends
           // moves those points for the polygons matched after.
           starts.forEach((start, i) => {
-            lines.push(adjust(polygon.slice(start, ends[i]), false, [side, other]));
-            if (ends[i] - start > 2) moved(start, ends[i] - 1);
+            const run = polygon.slice(start, ends[i]);
+            output.push(adjust(allied ? run.map(p => [...p]) : run, false, [side, other]));
+            if (!allied && ends[i] - start > 2) moved(start, ends[i] - 1);
           });
         }
       });

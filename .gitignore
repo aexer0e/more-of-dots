@@ -44,3 +44,4 @@ traces/
 
 # Wrangler state for the share worker
 .wrangler/
+share/.dev.vars.drafting

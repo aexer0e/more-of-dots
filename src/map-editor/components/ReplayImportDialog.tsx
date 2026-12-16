@@ -1,3 +1,4 @@
+import { mapCodeLabel, onMapCodesChanged } from '../../shared/map-codes.js';
 // The map editor's Import dialog. Its first tab makes a new, empty map; the
 // others make a map from the map a replay was
 // played on (one of the replays in the library, shown as cards with the map's
@@ -260,7 +261,7 @@ const FILE_ICON = (
 );
 
 function replayTitle(replay: ReplayListItem) {
-  return replay.mapLabel || replay.fileName.replace(/\.rep$/i, '');
+  return mapCodeLabel(replay.mapKey, replay.mapLabel || replay.fileName.replace(/\.rep$/i, ''));
 }
 
 function replayPlayers(replay: ReplayListItem) {
@@ -303,6 +304,8 @@ export function ReplayImportDialog({ open, busy, error, onCancel, onCreate, onIm
   }, [open, busy, onCancel]);
 
   // One card for each map: the newest replay played on it, with how many there are.
+  const [revision, setRevision] = useState(0);
+  useEffect(() => onMapCodesChanged(() => setRevision(value => value + 1)), []);
   const shown = useMemo(() => {
     const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const matches = (replays ?? []).filter((replay) => {
@@ -318,7 +321,7 @@ export function ReplayImportDialog({ open, busy, error, onCancel, onCreate, onIm
       else maps.set(key, { replay, count: 1 });
     }
     return [...maps.values()].slice(0, 120);
-  }, [replays, query]);
+  }, [replays, query, revision]);
 
   async function findCode() {
     const wanted = code.trim();

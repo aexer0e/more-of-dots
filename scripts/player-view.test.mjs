@@ -20,6 +20,19 @@ test('Draft keeps only borders shared by opposing teams and preserves the unfilt
   assert.deepEqual(borders(null), [10, 20, 30]);
 });
 
+test('team playback separates allied boundaries without moving the solid enemy front', () => {
+  const contours = [0, 10, 20, 30].map(x => [[[x, 0], [x + 10, 0], [x + 10, 5], [x + 10, 10], [x, 10], [x, 5], [x, 0]]]);
+  const teams = [0, 0, 1, 1];
+  const allies = [];
+  const fronts = frontLines(contours, [], [40, 10], teams, allies);
+  assert.deepEqual(fronts, frontLines(contours, [], [40, 10], teams));
+  assert.deepEqual(fronts.map(line => line[0][0]), [20]);
+  assert.deepEqual(allies.map(line => line[0][0]), [10, 30]);
+  const ordinary = [];
+  assert.equal(frontLines(contours, [], [40, 10], null, ordinary).length, 3);
+  assert.deepEqual(ordinary, []);
+});
+
 test('frame styling follows the original sides even without labels or surviving units', () => {
   assert.equal(frameUsesDots({ core: { strength: [300, 100, 0, 0, 0] } }, 2), true);
   assert.equal(frameUsesDots({ core: { strength: [300, 100, 0, 0] } }, 10), false);

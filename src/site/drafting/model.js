@@ -1,3 +1,4 @@
+import { mode } from "./preview.js";
 // What the Drafting page knows about maps and drafts.
 //
 // Maps come from two places, as the map editor of More of Dots takes them:
@@ -18,7 +19,7 @@ import { details, replayText } from "../../../share/src/replay.js";
 
 export const COLOURS = 10;
 /** The free-for-all sizes the map picker has a tab for, largest first. */
-export const FFA_SIZES = [10, 9, 8, 7, 6, 5];
+export const FFA_SIZES = [10, 8, 6];
 
 /** World size for a map image, as the engine sizes it (engine/replay-sim/src/replay.rs). */
 const worldSize = (width) => (width === 960 ? [1600, 900] : width === 3840 ? [3840, 2160] : [1920, 1080]);
@@ -53,7 +54,7 @@ export function ffaMaps(players) {
       }
       return [...found.values()].map((entry) => ({
         ...entry,
-        label: mapLabel(entry.key, published),
+        get label() { return mapLabel(entry.key, published); },
         picture: identityPicture(entry.key, published),
       }));
     })();
@@ -202,7 +203,7 @@ export const forgetUpload = (key) => uploads("readwrite", (store) => store.delet
 export const emptyDraft = () => ({ names: new Array(COLOURS).fill(""), sides: new Array(COLOURS).fill(null) });
 
 // Drafts are kept in this browser, one per map.
-const STORE = "wod-drafting";
+const STORE = mode ? "wod-drafting-" + mode : "wod-drafting";
 export function loadDraft(key) {
   try {
     const all = JSON.parse(localStorage.getItem(STORE) ?? "{}");

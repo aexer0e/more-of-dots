@@ -1,0 +1,141 @@
+.rs { background:var(--surface); border:1px solid var(--line); border-radius:var(--r-md); padding:12px; min-width:0; font-size:14px; }
+.rs select { background:var(--surface-2); color:var(--text); font:inherit; cursor:pointer; border:1px solid var(--line-strong); border-radius:6px; padding:8px 10px; max-width:155px; }
+.rs .rs-0 { color:#619aff; }
+.rs .rs-1 { color:#ff6464; }
+.rs small { color:var(--muted); }
+.rs h3,.rs p,.rs [role=status]:not(:empty) { margin:12px 0; }
+.rs span { display:inline-block; margin:4px; }
+.rs i { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:5px; }
+.rs-scroll { overflow:auto; }
+.rs table { width:100%; border-collapse:collapse; white-space:nowrap; }
+.rs td,.rs th { padding:8px; text-align:right; border-bottom:1px solid var(--line); }
+.rs td:first-child,.rs th:first-child { text-align:left; }
+.rs-overall { margin-top:24px; }
+.rs-overall .tournament-card { padding:0; text-align:left; color:var(--text); }
+.rs-overall .tournament-card:hover { border-color:var(--line); }
+.rs-overall .tournament-card .body { flex-direction:row; align-items:center; justify-content:space-between; width:100%; }
+.rs-overall .tournament-card .cover { width:100%; aspect-ratio:16 / 9; background:var(--board); container-type:inline-size; }
+.rs-overall .tournament-card .cover img { object-fit:contain; }
+.rs-map-labels { position:absolute; inset:0; display:flex; flex-wrap:wrap; place-content:center; gap:4px; }
+.rs-map-labels span {
+  display:flex; align-items:center; gap:4px; padding:3px 6px;
+  background:rgba(6,11,18,.4); border-radius:5px;
+  text-shadow:0 1px 3px #000,0 0 6px #0008;
+  font-size:12px; line-height:1.2; font-variant-numeric:tabular-nums; color:white; white-space:nowrap;
+}
+.rs-map-labels.positioned span { position:absolute; }
+.rs-map-labels strong { color:white; font-weight:var(--fw-bold); }
+.rs-map-labels i { width:9px; height:9px; border-radius:50%; box-shadow:0 0 0 1px #fff6; }
+@container (max-width:390px) {
+  .rs-map-labels span { font-size:11px; padding:3px 4px; gap:3px; }
+  .rs-map-labels i { width:8px; height:8px; }
+}
+.rs-dialog { width:min(980px,94vw); max-height:88vh; padding:0; color:var(--text); }
+.rs-dialog section { padding:24px; }
+.rs-dialog::backdrop { background:#000a; }
+.rs-dialog header { display:flex; align-items:center; gap:12px; margin-bottom:16px; }
+.rs-dialog h2 { margin:0; overflow-wrap:anywhere; }
+.rs-record { width:min(540px,94vw); }
+.rs-record form,.rs-record form > label,.rs-record .rs-teams label { display:grid; gap:10px; }
+.rs-record form { gap:12px; }
+.rs-record fieldset { border:1px solid var(--line); border-radius:8px; }
+.rs-record fieldset label { margin-right:32px; }
+.rs-record input:not([type=radio]),.rs-record select { width:100%; min-width:0; max-width:none; padding:10px; border:1px solid var(--line); background:var(--surface-2); color:var(--text); border-radius:6px; }
+.rs-teams { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+.rs-record form button { max-width:none; }
+.rs-record form .btn-primary { color:var(--accent-ink); background:var(--accent); border-color:var(--accent); cursor:pointer; }
+.rs-record form .btn-primary:enabled:hover { color:var(--accent-ink); background:#86b9e6; border-color:#86b9e6; }
+.rs-record form .btn-primary:focus-visible { outline:2px solid var(--text); outline-offset:2px; }
+.rs-record form .btn-primary:disabled {
+  background:var(--surface-2); border-color:var(--line); color:var(--muted); opacity:.75;
+  cursor:default; box-shadow:none; transform:none; transition:none;
+}
+.rs-record fieldset { min-width:0; margin:0; padding:10px 12px; }
+.rs-source-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:4px; }
+.rs-record .rs-method {
+  padding:6px 0 6px 10px; border:0; background:none; color:var(--muted);
+  font-size:13px; cursor:pointer; text-decoration:underline; text-underline-offset:3px;
+}
+.rs-record .rs-method:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:3px; }
+.rs-record .rs-replay-status:not(:empty) { margin:8px 0 0; font-size:13px; color:var(--muted); }
+.rs-record .rs-replay-status.ready { color:#81d8b2; }
+.rs-record form > p { margin:0; color:var(--muted); }
+.rs-record form > * { min-width:0; }
+.rs-record input[hidden] { display:none; }
+.rs-replays { margin-top:32px; }
+.rs-replays .rep-card .shade { background:linear-gradient(#050a0d55,#0003 45%,#0008); }
+.rs-replays .rep-players { text-shadow:0 1px 3px #000,0 0 6px #000; }
+.rs-replays .matchup.grid .player-name { background:rgb(6 11 18 / 68%); padding:0 5px; border-radius:4px; }
+
+.rs-replays .length-filter { font-size: var(--fs-sm); }
+.rs-replays [data-dropdown="draftAll-team-size"] .dropdown-button { min-width: 130px; }
+
+.rs-game { min-width:0; border-radius:var(--r-md); background:var(--surface); }
+.rs-game .rep-card { border-bottom-left-radius:0; border-bottom-right-radius:0; }
+.rs-captains {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  align-items:center;
+  padding:9px 0;
+  font-size:var(--fs-sm);
+}
+.rs-captain {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:9px;
+  padding:0 8px;
+  min-width:0;
+}
+.rs-captain + .rs-captain { border-left:1px solid var(--line-strong); }
+.rs-captain i { flex:none; width:8px; height:8px; border-radius:50%; background:#619aff; }
+.rs-captain + .rs-captain i { background:#ff6464; }
+.rs-captain bdi { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.rs-winner i { outline:2px solid var(--gold); outline-offset:2px; }
+.rs-winner bdi { font-weight:var(--fw-bold); }
+
+.rs-record .rs-access input { letter-spacing:.15em; }
+.rs-record .rs-access input::-ms-reveal { display:none; }
+.rs-record .rs-access input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.rs-record .rs-access input:disabled { opacity:.55; }
+.rs-record #rs-save-status { margin:0; color:var(--muted); font-size:var(--fs-sm); }
+.rs-record #rs-save-status:empty { display:none; }
+
+.rs-ranking { padding:0; overflow:hidden; container-type:inline-size; }
+.rs-ranking table { font-variant-numeric:tabular-nums; table-layout:fixed; }
+.rs-ranking th { padding:0; background:var(--surface-2); width:21%; }
+.rs-ranking th:first-child { width:37%; }
+.rs-ranking th button {
+  width:100%; min-height:44px; padding:0 18px;
+  display:flex; align-items:center; justify-content:flex-end; gap:6px;
+  font:inherit; font-weight:var(--fw-medium); color:var(--muted);
+  cursor:pointer; background:transparent; border:0;
+}
+.rs-ranking th:first-child button { justify-content:flex-start; }
+.rs-ranking th[aria-sort] button { color:var(--text); background:var(--accent-soft); }
+.rs-ranking th button:is(:hover,:focus-visible) { color:var(--text); background:var(--line); }
+.rs-ranking th button:focus-visible { outline:2px solid var(--accent); outline-offset:-3px; }
+#site .rs-ranking th svg { width:14px; height:14px; flex:none; display:none; color:#85b8ed; }
+#site .rs-ranking th[aria-sort] svg { display:block; }
+.rs-ranking th[aria-sort=ascending] svg { transform:rotate(180deg); }
+.rs-ranking td { padding:11px 18px; }
+.rs-ranking td:first-child { overflow:hidden; text-overflow:ellipsis; font-weight:var(--fw-medium); }
+.rs-ranking .rs-rank { color:var(--muted); margin:0 6px 0 0; min-width:3ch; font-size:.88em; }
+.rs-ranking td small { display:inline-block; margin-left:3px; font-size:.87em; }
+.rs-ranking tr:last-child td { border:0; }
+.rs-ranking tbody tr:hover { background:rgba(255,255,255,.025); }
+@container (min-width:621px) {
+  .rs-ranking td:not(:first-child) { position:relative; padding-right:68px; }
+  .rs-ranking td small { position:absolute; right:12px; width:50px; text-align:left; line-height:1.45; }
+  .rs-ranking th:not(:first-child) button { padding-right:68px; position:relative; }
+  .rs-ranking th:not(:first-child) svg { position:absolute; right:47px; }
+}
+@container (max-width:620px) {
+  .rs-ranking table { font-size:13px; }
+  .rs-ranking td { padding:8px 6px; }
+  .rs-ranking td small { display:block; margin:2px 0 0; }
+  .rs-ranking th button { padding:0 6px; gap:2px; font-size:12px; }
+  .rs-ranking th:first-child button,.rs-ranking td:first-child { padding-left:10px; }
+  .rs-ranking .rs-rank { min-width:0; margin-right:1px; }
+  .rs-ranking td:first-child { white-space:normal; overflow-wrap:anywhere; }
+}

@@ -143,6 +143,8 @@ export async function loadReplay(path, draftTeams = null) {
   // The worker draws the first frame while opening, so it needs the real
   // canvas size; otherwise that frame is a stretched 300x150 placeholder.
   player.info = await call("open", { path, draftTeams, options: { ...player.options }, width, height });
+  // Per-replay state, independent of the user's saved display preferences.
+  if (draftTeams) player.info.draftShading = true;
   player.ready = true;
   player.frame = 0;
 }
@@ -152,6 +154,6 @@ export function paint(frame) {
     width,
     height,
     epoch,
-    options: { ...player.options },
+    options: { ...player.options, draftShading: player.info?.draftShading },
   });
 }

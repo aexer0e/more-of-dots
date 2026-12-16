@@ -296,7 +296,7 @@ export async function paint(index) {
   renderer.begin(player.mapSize);
   renderer.image("map", [worldW / 2, worldH / 2], player.mapSize);
   const teams = player.draftTeams;
-  if (teams) {
+  if (teams && player.options.draftShading !== false) {
     for (const [side, polygons] of (state.render?.contours || []).entries()) {
       if (teams[side] != null && polygons.length)
         renderer.draws.push({ type: "draft-land", polygons, team: teams[side] });

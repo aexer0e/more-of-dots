@@ -1461,7 +1461,7 @@ async function showDraftReplays(matches,games) {
       const outcome = won ? ", winner" : "";
       const label = escape(`${colour} captain: ${name || "unknown"}${outcome}`);
       return `<span class="rs-captain${won ? " rs-winner" : ""}" role="img" aria-label="${label}" title="${label}">
-        <i></i><bdi>${escape(name || "?")}</bdi>
+        <i></i><bdi>${escape(name || colour)}</bdi>
       </span>`;
     });
     return `<div class="rs-captains" role="group" aria-label="${game.winner == null ? "Captains, winner unknown" : "Captains"}">${teams.join("")}</div>`;

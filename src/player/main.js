@@ -624,6 +624,15 @@ addEventListener("keydown", (event) => {
     return;
   }
   if (event.repeat) return;
+  if (event.key === "0" && player.ready && player.info?.draftShading != null &&
+      !event.defaultPrevented && !event.isComposing && !event.ctrlKey && !event.altKey &&
+      !event.metaKey && !event.shiftKey && !event.target?.isContentEditable &&
+      !event.target?.closest?.("input, select, textarea, [role=textbox]")) {
+    event.preventDefault();
+    player.info.draftShading = !player.info.draftShading;
+    redraw();
+    return;
+  }
   if (
     /^[1-9]$/.test(event.key) &&
     !event.ctrlKey &&

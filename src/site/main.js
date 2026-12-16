@@ -208,11 +208,19 @@ const rankOf = (name) => {
   return rank ? `<span class="player-rank" title="Elo rank #${rank}">Rank <b>${rank}</b></span>` : "";
 };
 /// The players of a card in their side colours. Clicking a name shows that player's replays.
-function matchup(players, filter, chosen = null) {
+function matchup(players, filter, chosen = null, draftPlayers = null) {
   if (!players.length) return '<span class="matchup"><span class="vs">Unknown players</span></span>';
   const name = (text, side) => filter
     ? `<button type="button" class="player-name ${sideClasses[side] ?? ""}" data-filter-player="${escape(text)}" aria-pressed="${samePlayer(text, chosen)}" title="${samePlayer(text, chosen) ? "Show every player" : `Show replays with ${escape(baseName(text))}`}">${escape(text)}</button>`
     : `<span class="player-name ${sideClasses[side] ?? ""}">${escape(text)}</span>`;
+  if (draftPlayers) {
+    // The saved team sets the column. The original side still sets the name colour.
+    const columns = ["Blue", "Red"].map((label, team) =>
+      `<span class="rs-roster" role="group" aria-label="${label} team">${draftPlayers
+        .filter(p => p.team === team)
+        .map(p => `<span class="rep-player">${name(p.name, p.side)}</span>`).join("")}</span>`);
+    return `<span class="matchup grid">${columns.join("")}</span>`;
+  }
   const between = players.length > 2 ? "·" : "vs";
   const grid = players.length >= 5;
   return `<span class="matchup${grid ? " grid" : players.length > 2 ? " many" : ""}">${players.map((text, side) =>
@@ -239,7 +247,7 @@ function when(time, now = new Date()) {
 /// A replay card in the layout of More of Dots: the map with its name, length and match
 /// format along the top, the players in the middle, and when it was added at the bottom,
 /// where Play and the card's buttons show on hover.
-function card({ href, label, picture, troops = "", map, mapId = null, length = "", mode = "", players, filter = null, time = 0, title = "", actions = "", corner = "", attrs = "", playButton = null }) {
+function card({ href, label, picture, troops = "", map, mapId = null, length = "", mode = "", players, draftPlayers = null, filter = null, time = 0, title = "", actions = "", corner = "", attrs = "", playButton = null }) {
   const modeLabel = !mode ? "<span></span>"
     : filter ? `<button type="button" class="rep-label mode" data-filter-mode="${escape(mode)}" title="Show only ${escape(mode)}">${escape(mode)}</button>`
     : `<span class="rep-label mode">${escape(mode)}</span>`;
@@ -250,7 +258,7 @@ function card({ href, label, picture, troops = "", map, mapId = null, length = "
   return `<article class="rep-card">
     <div class="rep-picture">${picture ? `<img class="rep-thumb" src="${escape(picture)}" alt="" loading="lazy" onerror="this.remove()">` : ""}<span class="shade"></span>${troops}</div>
     <div class="rep-labels">${mapLabelMarkup}${length ? `<span class="rep-label length">${length}</span>` : "<span></span>"}${modeLabel}</div>
-    <div class="rep-players">${matchup(players, Boolean(filter), filter?.player)}</div>
+    <div class="rep-players">${matchup(players, Boolean(filter), filter?.player, draftPlayers)}</div>
     ${time ? `<time class="rep-age" datetime="${new Date(time).toISOString()}" title="${escape(title)}"><span>${ago(time)}</span><span aria-hidden="true">·</span><span class="rep-date">${when(time)}</span></time>` : ""}
     <div class="rep-actions">${playButton ?? `<a class="rep-play" href="${href}"${attrs} aria-label="${label}">${icons.play(11)}Play</a>`}${actions}</div>
     ${corner}
@@ -1471,7 +1479,7 @@ async function showDraftReplays(matches,games) {
     const action = (name,body,cls="rep-play") => `<button class="${cls}" data-game="${game.id}" data-command="${name}" title="${name}" aria-label="${name}">${body}</button>`;
     const replay = card({href:matches.address(game.id), label:"Play "+escape(mapLabelOf(r,maps)),
       picture:r.thumb, map:mapLabelOf(r,maps), mapId:r.mapKey, filter:state, players:r.players, mode:r.mode, time:r.added,
-      length:file ? lengthOf(r.frames) : "No replay",
+      draftPlayers:game.players, length:file ? lengthOf(r.frames) : "No replay",
       playButton:file ? null : game.sharedId ? "<span>Unavailable</span>" : action("Attach replay","Attach .rep"),
       actions:file ? action("Download",icons.download,"rep-round")+action("Copy link",icons.link,"rep-round") : "",
       corner:!file?.remote && !game.sharedId && file ? action("Replace replay",icons.file(16),"rep-round rep-remove") : ""});

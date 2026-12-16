@@ -35,31 +35,38 @@ export function drawMiniDot(ctx, side, x, y, heavy) {
   }
 }
 
-// The same index selects a canvas sprite, a WebGL texture layer and a replay image.
+// Detailed sprite indices are shared across canvas, WebGL and replay playback.
 const types = ["infantry", "tank", "motorised"];
-const layers = SIDE_NAMES.slice(0, SPRITE_SIDES).flatMap((color) => [
+const sprites = SIDE_NAMES.map((color) => [
   `${color}_ship`,
   `${color}_heavy_ship`,
   ...types.flatMap((type) => [100, 50, 15].map((health) => `${color}_${type}_${health}`)),
 ]);
+const layers = sprites.slice(0, SPRITE_SIDES).flat();
 export const unitArt = [...layers, ...dotNames];
-export const battlefieldArt = [
+const commonArt = [
   "capital", "ship_icon", "water_icon", "city_icon", "healing_icon", "forest_icon",
-  ...SIDE_NAMES.map((color) => `${color}_flag`), ...unitArt,
+  ...SIDE_NAMES.map((color) => `${color}_flag`),
 ];
+export const battlefieldArt = [...commonArt, ...unitArt];
+// Replay playback uses the detailed artwork in every colour. Play and the
+// editor still use the compact four-colour atlas plus their marker layers.
+const detailedArt = sprites.flat();
+export const replayArt = [...commonArt, ...detailedArt];
 
 export function unitLayer(dot, outlined, dead = false) {
   if (outlined) return layers.length + dotIndex(dot.color, dot.type);
-  const base = dot.color * (2 + types.length * 3);
+  const base = dot.color * sprites[0].length;
   if (dot.ship) return base + (dot.type === "tank" ? 1 : 0);
   const type = types.indexOf(dot.type);
   const health = dead ? 0 : dot.health / dot.max_health;
   return type < 0 ? -1 : base + 2 + type * 3 + (health > 0.5 ? 0 : health > 0.15 ? 1 : 2);
 }
 
-export const unitSprite = (dot, outlined, dead = false) => unitArt[unitLayer(dot, outlined, dead)];
+export const unitSprite = (dot, outlined = false, dead = false) =>
+  (outlined ? unitArt : detailedArt)[unitLayer(dot, outlined, dead)];
 
-export function unitSize(dot, outlined) {
+export function unitSize(dot, outlined = false) {
   const scale = dot.ship_timer > 0 ? 1 + Math.sin(dot.ship_timer / 4) / 12 : 1;
   if (dot.ship && !outlined) return [36 * scale, 18 * scale];
   const size = unitDiameter(dot.type, outlined) * scale;

@@ -12,7 +12,7 @@ import {
   drawStats,
   drawTerritoryLabels,
 } from "./overlays.js";
-import { battlefieldArt, unitSize, unitSprite, frameUsesDots } from "../shared/unit-art.js";
+import { replayArt, unitSize, unitSprite } from "../shared/unit-art.js";
 import { SIDE_NAMES } from "../shared/sides.js";
 import { StatHistory } from "./stats-graph.js";
 let canvas,
@@ -33,7 +33,7 @@ export function initializeEngine(target, root, callbacks) {
   return renderer;
 }
 const colors = SIDE_NAMES;
-const artwork = [...battlefieldArt, "swords_icon", "coin_icon", "cross_icon"];
+const artwork = [...replayArt, "swords_icon", "coin_icon", "cross_icon"];
 export const player = {
   info: null,
   frame: 0,
@@ -289,7 +289,6 @@ export async function paint(index) {
   const state = await frameAt(index);
   if (!state || request !== player.pending) return;
   const [worldW, worldH] = player.mapSize;
-  const outlined = frameUsesDots(state, player.info.staticRecord.player_labels?.length);
   const fading = (state.core.dead_dots || [])
     .map((dot) => ({ ...dot, alpha: 0.75 - (state.frame - dot.frame) * 0.01 }))
     .filter((dot) => dot.alpha > 0);
@@ -318,9 +317,9 @@ export async function paint(index) {
       );
   for (const dot of fading)
     renderer.image(
-      unitSprite(dot, outlined, true),
+      unitSprite(dot, false, true),
       dot.position,
-      unitSize(dot, outlined),
+      unitSize(dot),
       dot.alpha,
     );
   const directions = new Map(
@@ -329,7 +328,7 @@ export async function paint(index) {
   for (let pass = 0; pass < 2; pass++)
     for (const dot of state.dots) {
       if (!dot || dot.health <= 0) continue;
-      const name = unitSprite(dot, outlined);
+      const name = unitSprite(dot);
       const visual = directions.get(dot.id),
         vibration =
           (pass === 0 ? visual?.first_vibration : visual?.second_vibration) ||
@@ -342,7 +341,7 @@ export async function paint(index) {
         ? directions.get(dot.id)?.first_visual
         : directions.get(dot.id)?.visual) ||
         directions.get(dot.id)?.visual || [1, 0];
-      renderer.image(name, pos, unitSize(dot, outlined), 1, direction, false, true);
+      renderer.image(name, pos, unitSize(dot), 1, direction, false, true);
     }
   if (player.options.orders)
     for (const dot of state.dots) {

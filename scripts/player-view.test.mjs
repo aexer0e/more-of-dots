@@ -6,7 +6,7 @@ import { zoomView } from '../src/player/view.js';
 import { frontLines } from '../src/player/frontline.js';
 import { SIDE_NAMES, SIDE_RGB } from '../src/shared/sides.js';
 import { draftImage, tankNames } from '../src/site/drafting/tanks.js';
-import { battlefieldArt, frameUsesDots, startingSprite, unitArt, unitLayer, unitSize, unitSprite, usesDots } from '../src/shared/unit-art.js';
+import { replayArt, battlefieldArt, frameUsesDots, startingSprite, unitArt, unitLayer, unitSize, unitSprite, usesDots } from '../src/shared/unit-art.js';
 
 test('Draft keeps only borders shared by opposing teams and preserves the unfiltered map', () => {
   // Four adjacent territories with shared edges at x = 10, 20 and 30.
@@ -41,7 +41,7 @@ test('frame styling follows the original sides even without labels or surviving 
   assert.equal(frameUsesDots({ core: {} }, 4), false);
 });
 
-test('5P through 10P distinguish heavies on cards, in frames, at sea and while fading', () => {
+test('5P through 10P keep outlined markers in Play and the editor', () => {
   for (let sides = 5; sides <= 10; sides++) {
     const outlined = usesDots(sides);
     for (let color = 0; color < sides; color++) {
@@ -89,6 +89,27 @@ test('all dot textures keep the team colour and black rim, only heavies have whi
       assert.deepEqual(pixel(width / 2, height / 2), heavy ? [255, 255, 255, 255] : [...SIDE_RGB[side], 255]);
     }
   }
+});
+
+test('replay sprites retain colour, damage, facing dimensions and ship class for every side', () => {
+  for (const [color, prefix] of SIDE_NAMES.entries()) {
+    for (const type of ['infantry', 'tank', 'motorised']) {
+      const dot = { type, color, health: 100, max_health: 100 };
+      for (const health of [100, 50, 15]) {
+        const name = unitSprite({ ...dot, health });
+        assert.equal(name, `${prefix}_${type}_${health}`);
+        assert.ok(replayArt.includes(name));
+      }
+      assert.deepEqual(unitSize(dot), [24, 24]);
+      assert.equal(unitSprite(dot, false, true), `${prefix}_${type}_15`);
+      const ship = { ...dot, ship: true };
+      assert.equal(unitSprite(ship), `${prefix}_${type === 'tank' ? 'heavy_ship' : 'ship'}`);
+      assert.equal(unitSprite(ship, false, true), unitSprite(ship));
+      assert.deepEqual(unitSize(ship), [36, 18]);
+      assert.ok(replayArt.includes(unitSprite(ship)));
+    }
+  }
+  for (const name of replayArt) assert.ok(readFileSync(new URL(`../public/player-assets/${name}.png`, import.meta.url)).length);
 });
 
 test('smaller games retain the original unit types, damage levels and ships', () => {

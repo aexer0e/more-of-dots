@@ -1,4 +1,4 @@
-import { mapCodeLabel } from "../shared/map-codes.js";
+import { mapCodeLabel, mapGroup, mapVariants } from "../shared/map-codes.js";
 // Sharing and downloading the replays kept in this browser, for the site's pages
 // and the play page. A replay is uploaded the first time it is shared; its link
 // preview then gets a picture drawn here (card.js).
@@ -157,7 +157,7 @@ function officialMap(ref, maps) {
 // "custom:<hash>"; its identity names an official map by the image it resolves to.
 export function mapIdentity(key, maps) {
   if (!key) return null;
-  if (!key.startsWith("vanilla:")) return key;
+  if (!key.startsWith("vanilla:")) return mapGroup(key);
   const file = officialMap(key.slice(8), maps);
   return file ? `vanilla:${file}` : key;
 }
@@ -168,6 +168,7 @@ export function mapLabel(key, maps) {
 }
 /// The keys replays can give the map of this identity.
 export function mapKeys(id, maps) {
+  if (id?.startsWith("custom:")) return mapVariants(id);
   if (!id?.startsWith("vanilla:")) return id ? [id] : [];
   const file = id.slice(8);
   const keys = new Set([id, `vanilla:${file.split("/").pop()}`]);

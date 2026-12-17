@@ -1,4 +1,6 @@
 export const mapHub: string;
+export function mapGroup(key: string): string;
+export function mapVariants(key: string): string[];
 export function initMapCodes(): Promise<void>;
 export function onMapCodesChanged(listener: () => void): () => void;
 export function mapCodeLabel(key: string | null | undefined, fallback: string): string;

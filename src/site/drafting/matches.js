@@ -1,6 +1,7 @@
 export { draftMode } from "./stats.js";
 import "./results.css";
 import { replayNames } from "../../shared/draft-replay.js";
+import { mapGroup } from "../../shared/map-codes.js";
 import { placeMapLabels } from "./stats.js";
 import { terrainAt } from "../../play/orders.js";
 import { regionAt } from "../../play/setup.js";
@@ -39,6 +40,9 @@ export async function pastGames(local) {
     if (!response.ok) throw Error("Match history unavailable.");
     local = await response.json();
   }
+  // Use one grouping key for cards, statistics and the newly saved match.
+  // Attachments still use the original match ID, never the map key.
+  local = local.map(game => ({ ...game, map:mapGroup(game.map) }));
   if (group !== "samples") return local;
   // Retire the previous demo rows without deleting any saved games.
   const recorded = local.filter(g => !g.map.startsWith("example-") && !(g.id === 5 && g.label === "Sample 5v5"));
@@ -209,7 +213,7 @@ export async function prepare(game, file, entry) {
   // An upload key identifies the local file, not the map inside it.
   const maps = await publishedMaps();
   const map = mapIdentity(header.mapKey, maps);
-  const expected = entry?.upload ? mapIdentity((await readHeader(entry.replay)).mapKey, maps) : game.map;
+  const expected = entry?.upload ? mapIdentity((await readHeader(entry.replay)).mapKey, maps) : mapGroup(game.map);
   const title = mapLabel(map, maps);
   const label = title === "Unknown map" && header.mapRef ? header.mapRef : title;
   return {blob:file, name:file.name, frames:header.frames, thumb:header.thumb, names, map, label,

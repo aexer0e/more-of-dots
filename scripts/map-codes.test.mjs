@@ -2,6 +2,29 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { pager } from "../src/site/pager.js";
+import { standings } from "../src/site/drafting/stats.js";
+
+test("verified RGB and RGBA encodings share searches and results, not replay IDs", async t => {
+  const rgb = "custom:d4840cd42ec531a31b77939e4f10f9b6b474bf03e68f03e376ec72c7222dee7c";
+  const rgba = "custom:db68f0f57b3439b72d2858833ae1437693b1150e4ebcdf2b7daced3b1b469151";
+  const other = rgba.slice(0,-1) + "0";
+  t.mock.method(globalThis,"setInterval",()=>{});
+  t.mock.method(globalThis,"fetch",async () => Response.json({version:"1",codes:{[rgb.slice(7)]:"6451"}}));
+  const m = await import("../src/shared/map-codes.js?aliases");
+  await m.initMapCodes();
+  assert.equal(m.mapCodeLabel(rgba,"unknown"),"6451");
+  assert.deepEqual(m.codeKeys("6451"),[rgb,rgba]);
+  assert.deepEqual(m.mapVariants(rgba),[rgb,rgba]);
+  assert.equal(m.mapGroup(other),other);
+  assert.equal(m.mapGroup(rgba.slice(0,17)),rgba.slice(0,17));
+  const games = [rgba,rgb,other].map((map,id)=>({
+    id, map:m.mapGroup(map), winner:id%2, players:[{side:2,name:"Player",team:0}],
+  }));
+  const { maps, people } = standings(games);
+  assert.equal(maps.size,2);
+  assert.deepEqual(maps.get(rgb).colours.get(2),{games:2,wins:1});
+  assert.equal(people[0].games,3);
+});
 
 test("leaderboard shares replay paging and hides controls through 20 players", () => {
   for (const n of [0,1,20]) assert.equal(pager({page:0},n,20,"Players"),"");

@@ -1,4 +1,5 @@
 import { mode } from "./preview.js";
+import { mapGroup, mapVariants } from "../../shared/map-codes.js";
 // What the Drafting page knows about maps and drafts.
 //
 // Maps come from two places, as the map editor of More of Dots takes them:
@@ -207,7 +208,7 @@ const STORE = mode ? "wod-drafting-" + mode : "wod-drafting";
 export function loadDraft(key) {
   try {
     const all = JSON.parse(localStorage.getItem(STORE) ?? "{}");
-    const draft = all.maps?.[key];
+    const draft = mapVariants(key).map(id => all.maps?.[id]).find(Boolean);
     if (draft && Array.isArray(draft.names) && draft.names.length === COLOURS)
       return { names: draft.names, sides: Array.isArray(draft.sides) && draft.sides.length === COLOURS ? draft.sides : emptyDraft().sides };
   } catch {
@@ -231,7 +232,7 @@ export function saveDraft(key, draft, tab) {
 export function lastMap() {
   try {
     const all = JSON.parse(localStorage.getItem(STORE) ?? "{}");
-    return { key: all.last ?? null, tab: all.lastTab ?? 10 };
+    return { key: mapGroup(all.last) ?? null, tab: all.lastTab ?? 10 };
   } catch {
     return { key: null, tab: 10 };
   }

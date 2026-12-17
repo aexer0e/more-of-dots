@@ -1,4 +1,16 @@
-/** Only the label changes. Replay identities and saved drafts always use the full key. */
+import aliases from "./map-aliases.json" with { type: "json" };
+
+// Only full PNG hashes verified with scripts/verify-map-alias.py are grouped.
+// Never infer equivalence from a short label or a mutable registry code.
+export function mapGroup(key) {
+  return Object.hasOwn(aliases, key) ? aliases[key] : key;
+}
+
+export function mapVariants(key) {
+  const group = mapGroup(key);
+  return [group, ...Object.keys(aliases).filter(alias => aliases[alias] === group)];
+}
+
 export const mapHub = (import.meta.env?.VITE_MAP_HUB_API || "https://wod-nations-map.moreofdots.workers.dev").replace(/\/+$/, "");
 const storageKey = "wod-map-codes-v1:" + mapHub;
 const validPair = ([hash, code]) => /^[0-9a-f]{64}$/.test(hash) && typeof code === "string" && /^\d{1,10}$/.test(code);
@@ -13,16 +25,16 @@ export function onMapCodesChanged(listener) {
 
 export function mapCodeLabel(key, fallback) {
   if (!key?.startsWith("custom:") || key.length !== 71) return fallback;
-  const hash = key.slice(7);
+  const hash = mapGroup(key).slice(7);
   return Object.hasOwn(codes, hash) ? codes[hash] : fallback;
 }
 
 export function codeKeys(query) {
   const text = query.trim().replace(/^#/, "");
   if (!/^\d+$/.test(text)) return [];
-  return Object.keys(codes).filter(hash => codes[hash].includes(text))
+  return [...new Set(Object.keys(codes).filter(hash => codes[hash].includes(text))
     .sort((a,b) => Number(codes[b] === text) - Number(codes[a] === text))
-    .map(hash => "custom:" + hash);
+    .flatMap(hash => mapVariants("custom:" + hash)))];
 }
 
 function save(changed) {

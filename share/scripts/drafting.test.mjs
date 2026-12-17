@@ -52,7 +52,24 @@ test("Drafting rejects unconfigured and unauthorized writes across journals, the
     assert.equal(valid.status,200);
     assert.equal(valid.data.length,1);
     assert.deepEqual(valid.data[0].players,game.players);
-    assert.equal((await request("tests",secret)).status,200);
+    // A mismatched draft cannot override the names, order or map in the file.
+    const names = ["Delta","Bravo","Charlie","Alpha"];
+    const surface = Buffer.from("test map").toString("base64");
+    const actual = JSON.stringify({map:{map_surface:surface},end:42,
+      player_usernames:names.map(username=>[{username}]),player_names:["wrong"]});
+    const draft = {...game, map:"custom:"+"f".repeat(64),
+      players:game.players.map(p=>({...p,name:"typo"})).reverse()};
+    const result = await request("tests",secret,"POST",draft,actual);
+    assert.equal(result.status,200);
+    const [saved] = result.data;
+    assert.deepEqual(saved.players,draft.players.map(p=>({...p,name:names[p.side]})));
+    const digest = await crypto.subtle.digest("SHA-256",Buffer.from("test map"));
+    assert.equal(saved.map,"custom:"+Buffer.from(digest).toString("hex"));
+    assert.notEqual(saved.label,draft.label);
+    const invalid = {...draft,players:draft.players.map(p=>({...p,side:p.side+1}))};
+    assert.equal((await request("tests",secret,"POST",invalid,actual)).status,422);
+    assert.equal((await request("tests",secret,"POST",draft,JSON.stringify({map:"map1.png",end:1,player_names:["","A","B","C"]}))).status,422);
+    assert.equal((await request("tests",null,"GET")).data.length,2);
   } finally { await mf.dispose(); }
 });
 

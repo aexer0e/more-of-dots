@@ -1,22 +1,27 @@
 import { details, isReplay, replayText, fromBase64 } from "./replay.js";
 
-import { maxReplayBytes } from "../../src/shared/draft-replay.js";
+import { maxReplayBytes, replayNames } from "../../src/shared/draft-replay.js";
 
 // Both methods submit actual bytes. Never trust a filename, URL or client flag.
-async function validReplay(file, map, count) {
+async function validReplay(file, roster) {
   if (!(file instanceof File) || !/\.rep$/i.test(file.name) || !file.size || file.size > maxReplayBytes) return false;
   const bytes = new Uint8Array(await file.arrayBuffer());
   const text = await replayText(bytes);
   if (!isReplay(text)) return false;
   const { frames, players, surface, mapRef } = details(text);
-  if (!frames || players.length !== count || (!surface && !mapRef)) return false;
+  const names = replayNames(players);
+  if (!frames || !names || names.length !== roster.length || (!surface && !mapRef)) return false;
+  for (const player of roster) {
+    if (!names[player.side]) return false;
+    player.name = names[player.side];
+  }
   if (!(Number(JSON.parse(text).end) > 0)) return false;
-  if (map.startsWith("custom:")) {
-    if (!surface) return false;
+  let map;
+  if (surface) {
     const hash = await crypto.subtle.digest("SHA-256", fromBase64(surface));
-    if (map !== "custom:" + [...new Uint8Array(hash)].map(b => b.toString(16).padStart(2,"0")).join("")) return false;
-  } else if (!(map.startsWith("vanilla:") && mapRef || map.startsWith("upload:") || map.startsWith("nations:") && surface)) return false;
-  return { bytes, frames };
+    map = "custom:" + [...new Uint8Array(hash)].map(b => b.toString(16).padStart(2,"0")).join("");
+  } else map = "vanilla:" + mapRef.replaceAll("\\","/").toLowerCase();
+  return { bytes, frames, map };
 }
 
 // Drafting Worker. DRAFT_ACCESS_CODE is a secret binding, never a site variable.
@@ -79,17 +84,24 @@ async function results(request, env, db, live) {
     if (typeof metadata !== "string" || metadata.length > 8192) return reply(400);
     const { map, label, winner, players: input } = JSON.parse(metadata);
     if (!Array.isArray(input)) return reply(400);
-    const players = input.map(({ side, name, team, captain }) => ({ side, name, team, captain: captain === true }));
+    const players = input.map(({ side, team, captain }) => ({ side, name:"", team, captain: captain === true }));
     const valid = (s, length) => typeof s === "string" && s.trim() && s.length <= length;
     if (!valid(map, 512) || !valid(label, 256) || ![0,1].includes(winner) ||
-        players.length > 10 || new Set(players.map(p => p.name.trim().toLowerCase())).size !== players.length ||
+        players.length > 10 ||
         new Set(players.map(p => p.side)).size !== players.length ||
-        !players.every(p => Number.isInteger(p.side) && p.side >= 0 && p.side < 10 && valid(p.name, 24) && [0,1].includes(p.team)) ||
+        !players.every(p => Number.isInteger(p.side) && p.side >= 0 && p.side < 10 && [0,1].includes(p.team)) ||
         ![0,1].every(t => players.some(p => p.team === t && p.captain === true) && players.filter(p => p.team === t && p.captain).length === 1)) return reply(400);
     if (form.getAll("replay").length !== 1) return reply(422);
-    const replay = await validReplay(form.get("replay"), map, players.length);
+    const replay = await validReplay(form.get("replay"), players);
     if (!replay) return reply(422);
-    const fields = [Date.now(), map, label, winner, JSON.stringify(players)];
+    // The site resolves official aliases (numbers, basenames) to catalog keys.
+    const ref = replay.map.slice(8);
+    const alias = /^\d+$/.test(ref)
+      ? new RegExp(`^vanilla:(?:assets/(?:zolamare|fahero|eronion|custom)_maps/)?map${ref}\\.png$`).test(map)
+      : map === "vanilla:" + ref.split("/").pop();
+    const key = replay.map.startsWith("vanilla:") && alias ? map : replay.map;
+    const title = key === map ? label : key.startsWith("custom:") ? "#" + key.slice(7,17) : key.slice(8);
+    const fields = [Date.now(), key, title, winner, JSON.stringify(players)];
     if (live) {
       const id = crypto.randomUUID();
       const {bytes, frames} = replay;

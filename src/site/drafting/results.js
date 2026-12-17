@@ -57,6 +57,50 @@ function colourStats(map) {
   }).join("");
 }
 
+// Review only the differing rows. Work on a copy so cancelling never edits the draft.
+async function reviewReplay(parent, entry, draft, replay) {
+  const players = replay.names.map((name,side) => ({
+    name, side, team:draft.find(p => p.side === side)?.team,
+  }));
+  const changes = [];
+  const row = (title, before, after, extra = "") =>
+    `<tr><th scope="row">${title}</th><td><bdi>${esc(before ?? "—")}</bdi></td><td><bdi>${esc(after ?? "—")}</bdi>${extra}</td></tr>`;
+  if (replay.mapChanged) changes.push(row("Map",entry.label,replay.label));
+  const assign = players.some(p => p.team == null) || teams.some((_,i) => !players.some(p => p.team === i));
+  for (let side = 0; side < SIDE_LABELS.length; side++) {
+    const old = draft.find(p => p.side === side), next = players[side];
+    if (old?.name === next?.name && !(assign && next)) continue;
+    const title = dot(side) + SIDE_LABELS[side];
+    const select = assign && next ? `<select aria-label="${SIDE_LABELS[side]} team" data-side="${side}">
+      <option value="">Choose team</option>${teams.map((t,i) => `<option value="${i}" ${i === next.team ? "selected" : ""}>${t}</option>`).join("")}</select>` : "";
+    changes.push(row(title, old?.name, next?.name, select));
+  }
+  if (!changes.length) return players;
+  const popup = modal("Data mismatch", `<p>${replay.mapChanged ? "The replay uses a different map. " : ""}Saving uses the replay’s map and names. Teams and captains follow starting colours.</p>
+    <table><thead><tr><th>Field</th><th>Draft</th><th>Replay</th></tr></thead><tbody>${changes.join("")}</tbody></table>
+    ${assign ? "<p>Assign every replay colour to a team. Both teams must have players.</p>" : ""}
+    <footer><button class="btn" type="button" data-cancel>Choose another</button>
+    <button class="btn btn-primary" type="button" data-use>Use replay anyway</button></footer>`);
+  popup.classList.add("rs-review");
+  const use = popup.querySelector("[data-use]");
+  const update = () => {
+    use.disabled = players.some(p => p.team == null) || teams.some((_,i) => !players.some(p => p.team === i));
+  };
+  popup.onchange = ({target}) => {
+    players[Number(target.dataset.side)].team = target.value === "" ? null : Number(target.value);
+    update();
+  };
+  update();
+  const dismiss = () => popup.close();
+  parent.addEventListener("close",dismiss);
+  popup.querySelector("[data-cancel]").onclick = dismiss;
+  use.onclick = () => popup.close("use");
+  return new Promise(resolve => popup.addEventListener("close", () => {
+    parent.removeEventListener("close",dismiss);
+    resolve(popup.returnValue === "use" ? players : null);
+  }, {once:true}));
+}
+
 export function journal(render) {
   let page = 0, column = "rate", ascending = false, retryAt = 0;
   let games = [], dialog, message = "", ticket = 0;
@@ -95,9 +139,10 @@ export function journal(render) {
       return;
     }
     if (!canRecord(draft, sides)) return;
-    const players = sides.map(side => ({side, name:draft.names[side].trim(), team:draft.sides[side]}));
+    const original = sides.map(side => ({side, name:draft.names[side].trim(), team:draft.sides[side]}));
+    let players = original;
     dialog = modal("Record result", `<form>
-      <p><span class="rs-map-title">${esc(entry.label)}</span> · ${players.length} players</p>
+      <p><span class="rs-map-title">${esc(entry.label)}</span> · <span class="rs-count">${players.length}</span> players</p>
       <div class="rs-teams">${teams.map((team,t)=>`<label class="rs-${t}">${team} captain
         <select required name="captain${t}"><option value="">Choose captain</option>
         ${players.filter(p=>p.team===t).map(p=>`<option value="${p.side}">${esc(p.name || SIDE_LABELS[p.side])}</option>`).join("")}</select></label>`).join("")}</div>
@@ -126,12 +171,25 @@ export function journal(render) {
     const method = form.querySelector(".rs-method");
     const { file, link, captain0, captain1, winner } = form.elements;
     const replayStatus = form.querySelector(".rs-replay-status");
-    const unique = new Set(players.map(p=>p.name.toLowerCase())).size === players.length;
-    if (!unique) status.textContent = "Use a unique name for each player.";
+    function setRoster(roster) {
+      players = roster;
+      current.dataset.map = record?.map ?? entry.key;
+      form.querySelector(".rs-map-title").textContent = record?.label ?? entry.label;
+      form.querySelector(".rs-count").textContent = players.length;
+      for (const [team, select] of [captain0,captain1].entries()) {
+        const selected = select.value;
+        select.replaceChildren(new Option("Choose captain",""));
+        for (const p of players) {
+          if (p.team === team) select.add(new Option(p.name,String(p.side)));
+        }
+        select.value = selected;
+        if (!select.value) select.selectedIndex = 0;
+      }
+    }
     let timer, validation = 0, record = null, saving = false;
     function updateSave() {
       save.disabled = saving || access.disabled || !access.value.trim() || !record ||
-        !unique || !canRecord(draft, sides) || !captain0.value || !captain1.value || !winner.value;
+        !canRecord(draft, sides) || !captain0.value || !captain1.value || !winner.value;
     }
     method.onclick = () => {
       const upload = file.hidden;
@@ -148,7 +206,7 @@ export function journal(render) {
     async function validateReplay() {
       const request = ++validation;
       const upload = !file.hidden;
-      record = null;
+      if (record) { record = null; setRoster(original); }
       updateSave();
       replayStatus.textContent = "";
       replayStatus.classList.remove("ready");
@@ -170,9 +228,19 @@ export function journal(render) {
         if (source.size > maxReplayBytes) throw Error("Choose a replay no larger than 32 MB.");
         const active = () => current.open && request === validation;
         if (!active()) return;
-        const checked = await prepare({map:entry.key,players}, source, active);
+        const checked = await prepare({map:entry.key}, source, entry);
         if (!active()) return;
+        const roster = await reviewReplay(current,entry,original,checked);
+        if (!active()) return;
+        if (!roster) {
+          const field = upload ? file : link;
+          field.value = "";
+          replayStatus.textContent = "";
+          field.focus();
+          return;
+        }
         record = checked;
+        setRoster(roster);
         replayStatus.textContent = "Replay ready";
         replayStatus.classList.add("ready");
       } catch (error) {
@@ -214,8 +282,8 @@ export function journal(render) {
       saving = true;
       updateSave();
       try {
-        for (const p of players) p.captain = p.side === Number(form.elements["captain"+p.team].value);
-        const game = {map:entry.key,label:entry.label,players,winner:Number(winner.value)};
+        const game = {map:selected.map,label:selected.label,winner:Number(winner.value),
+          players:players.map(({side,name,team}) => ({side,name,team,captain:side === Number(form.elements["captain"+team].value)}))};
         const body = new FormData();
         body.append("game",JSON.stringify(game));
         body.append("replay",selected.blob,selected.name);
@@ -238,12 +306,12 @@ export function journal(render) {
         if (res.status === 503) throw Error("Recording is unavailable. Check the server configuration.");
         if (!res.ok) throw Error("Could not save the result.");
         games = await pastGames(await res.json());
-        const saved = games.find(g => !g.sharedId && g.map === game.map && g.winner === game.winner && JSON.stringify(g.players) === JSON.stringify(players));
+        const saved = games.find(g => !g.sharedId && g.map === game.map && g.winner === game.winner && JSON.stringify(g.players) === JSON.stringify(game.players));
         message = "Game saved.";
         try {
-          remember(saved,entry.picture || (entry.latest && thumbLink(entry.latest)));
+          remember(saved,selected.mapChanged ? "" : entry.picture || (entry.latest && thumbLink(entry.latest)));
           await attachment(saved,selected);
-          await thumbnail(saved,selected,entry).catch(() => {});
+          await thumbnail(saved,selected).catch(() => {});
         } catch { message = "Game saved. Could not store the replay in this browser."; }
         current.close();
         render(games);

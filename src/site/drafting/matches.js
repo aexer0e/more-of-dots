@@ -1,5 +1,6 @@
 export { draftMode } from "./stats.js";
 import "./results.css";
+import { replayNames } from "../../shared/draft-replay.js";
 import { placeMapLabels } from "./stats.js";
 import { terrainAt } from "../../play/orders.js";
 import { regionAt } from "../../play/setup.js";
@@ -60,9 +61,9 @@ export function picture(game) {
 export function remember(game, src) {
   localStorage.setItem(key(game),src || "");
 }
-export function teamMap(game,file) {
+export function teamMap(game) {
   const teams = Array(10).fill(null);
-  for (const p of game.players) teams[file?.indices?.[p.side] ?? p.side] = p.team;
+  for (const p of game.players) teams[p.side] = p.team;
   return teams;
 }
 
@@ -179,7 +180,7 @@ async function download(game) {
   const response = await fetch(endpoint + "/" + game.id + ".rep");
   if (!response.ok) throw Error("Replay unavailable.");
   const file = new File([await response.blob()],game.id+".rep");
-  const result = await prepare(game,file,() => true,true);
+  const result = {blob:file, name:file.name, frames:game.frames};
   await stored(key(game),result).catch(() => {});
   return result;
 }
@@ -200,22 +201,23 @@ export async function attachment(game, record) {
   return sample;
 }
 
-export async function prepare(game,file, active = () => true, confirmed = false) {
+export async function prepare(game, file, entry) {
   const header = await readHeader(new Uint8Array(await file.arrayBuffer()));
-  if (!header.frames || header.players.length !== game.players.length)
-    throw Error("Choose a recorded game with the same number of starting colours.");
-  if (!game.map.startsWith("upload:") && mapIdentity(header.mapKey,await publishedMaps()) !== game.map)
-    throw Error("This replay is on a different map.");
-  const names = header.players.map(name => name.replace(/\s*\[[^\]]*\]$/, "").trim().toLowerCase());
-  const indices = {};
-  for (const p of game.players) indices[p.side] = names.indexOf(p.name.toLowerCase());
-  const matched = !Object.values(indices).includes(-1) && new Set(Object.values(indices)).size === game.players.length;
-  if (!active()) return null;
-  if (!matched && !confirmed && !confirm("Some replay names differ. Use the draft’s starting colours to assign replay teams?")) throw Error("Replay not attached.");
-  return {blob:file, name:file.name, frames:header.frames, thumb:header.thumb, indices:matched ? indices : null};
+  if (!(header.frames > 0) || !header.mapKey) throw Error("Choose a recorded game with a map.");
+  const names = replayNames(header.players);
+  if (!names) throw Error("Choose a replay with a distinct player name for each starting colour.");
+  // An upload key identifies the local file, not the map inside it.
+  const maps = await publishedMaps();
+  const map = mapIdentity(header.mapKey, maps);
+  const expected = entry?.upload ? mapIdentity((await readHeader(entry.replay)).mapKey, maps) : game.map;
+  const title = mapLabel(map, maps);
+  const label = title === "Unknown map" && header.mapRef ? header.mapRef : title;
+  return {blob:file, name:file.name, frames:header.frames, thumb:header.thumb, names, map, label,
+    mapChanged:expected !== map};
 }
 export async function attach(game,file) {
   const record = await prepare(game,file);
+  if (record.mapChanged || record.names.length !== game.players.length) throw Error("Choose the original replay for this saved match.");
   await attachment(game,record);
   await thumbnail(game,record,{key:game.map,replay:new Uint8Array(await file.arrayBuffer())});
 }

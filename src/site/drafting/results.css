@@ -141,3 +141,19 @@
   .rs-ranking .rs-rank { min-width:0; margin-right:1px; }
   .rs-ranking td:first-child { white-space:normal; overflow-wrap:anywhere; }
 }
+
+.rs-review { width:min(580px,95vw); font-family:system-ui,sans-serif; }
+.rs-review table { color:var(--text); }
+.rs-review header { justify-content:space-between; }
+.rs-review p { color:var(--muted); margin:12px 0; }
+.rs-review table { width:100%; table-layout:fixed; text-align:left; }
+.rs-review th,.rs-review td { padding:8px 4px; text-align:left; overflow-wrap:anywhere; white-space:normal; }
+.rs-review th { font-weight:600; }
+.rs-review thead,.rs-review td:first-of-type { color:var(--muted); }
+.rs-review select { display:block; width:100%; min-width:0; margin-top:4px; }
+.rs-review footer { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; margin-top:16px; }
+.rs-review button:disabled { opacity:.45; cursor:default; }
+@media(max-width:500px) {
+  .rs-review section { padding:14px; }
+  .rs-review table { font-size:13px; }
+}

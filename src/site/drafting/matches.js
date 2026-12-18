@@ -1,4 +1,5 @@
 export { draftMode } from "./stats.js";
+export { DRAW } from "../../shared/draft-replay.js";
 import "./results.css";
 import { replayNames } from "../../shared/draft-replay.js";
 import { mapGroup } from "../../shared/map-codes.js";

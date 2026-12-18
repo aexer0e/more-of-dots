@@ -5,7 +5,7 @@ import { canRecord, standings } from "./stats.js";
 import { endpoint } from "./preview.js";
 import { pastGames, remember, releaseMaps, modal, prepare, attachment, thumbnail } from "./matches.js";
 import { fetchShared, thumbLink } from "../share.js";
-import { maxReplayBytes } from "../../shared/draft-replay.js";
+import { allowsDraw, DRAW, maxReplayBytes } from "../../shared/draft-replay.js";
 const teams = ["Blue","Red"];
 const esc = text => String(text).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const rate = (wins, games) => games ? Math.round(100 * wins / games) + "%" : "–";
@@ -146,7 +146,10 @@ export function journal(render) {
       <div class="rs-teams">${teams.map((team,t)=>`<label class="rs-${t}">${team} captain
         <select required name="captain${t}"><option value="">Choose captain</option>
         ${players.filter(p=>p.team===t).map(p=>`<option value="${p.side}">${esc(p.name || SIDE_LABELS[p.side])}</option>`).join("")}</select></label>`).join("")}</div>
-      <fieldset><legend>Winning team</legend>${teams.map((team,t)=>`<label class="rs-${t}"><input required type="radio" name="winner" value="${t}"> ${team}</label>`).join("")}</fieldset>
+      <fieldset><legend>Result</legend>${teams.map((team,t)=>`<label class="rs-${t}"><input required type="radio" name="winner" value="${t}"> ${team}</label>`).join("")}
+        <label><input type="radio" name="winner" value="${DRAW}" aria-describedby="rs-draw-note"> Draw</label>
+        <small id="rs-draw-note">Draws stay in Past matches and don’t count toward any statistics.</small>
+      </fieldset>
       <div class="rs-source" role="group" aria-label="Replay">
         <div class="rs-source-head">
           <label for="rs-link">Replay</label>
@@ -170,9 +173,17 @@ export function journal(render) {
     const save = form.querySelector('button[type="submit"]');
     const method = form.querySelector(".rs-method");
     const { file, link, captain0, captain1, winner } = form.elements;
+    const draw = form.querySelector(`[name=winner][value="${DRAW}"]`);
+    function updateDraw() {
+      draw.disabled = draw.parentElement.hidden = !allowsDraw(players);
+      if (draw.disabled) draw.checked = false;
+      form.querySelector("#rs-draw-note").hidden = !draw.checked;
+    }
+    updateDraw();
     const replayStatus = form.querySelector(".rs-replay-status");
     function setRoster(roster) {
       players = roster;
+      updateDraw();
       current.dataset.map = record?.map ?? entry.key;
       form.querySelector(".rs-map-title").textContent = record?.label ?? entry.label;
       form.querySelector(".rs-count").textContent = players.length;
@@ -249,6 +260,7 @@ export function journal(render) {
       updateSave();
     }
     form.oninput = e => {
+      if (e.target.name === "winner") updateDraw();
       if (e.target === link || e.target === file) void validateReplay();
       else updateSave();
     };

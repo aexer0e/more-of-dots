@@ -98,6 +98,14 @@ test("recording needs both teams and every active colour named and assigned", ()
   assert.equal(canRecord(draft, []), false);
 });
 
+test("a draw has no effect on player, captain, map or colour records", () => {
+  const players = Array.from({length:10},(_,side)=>({name:"P"+side,side,team:side%2,captain:side<2}));
+  const game = {map:"a",winner:0,players};
+  const draw = {...game,winner:2};
+  assert.deepEqual(standings([draw]),standings([]));
+  assert.deepEqual(standings([draw,game,{...draw,map:"b"}]),standings([game]));
+});
+
 test("overall win rate outranks win totals and excludes unknown results", () => {
   const game = (name, winner) => ({ map:"a", winner, players:[{ name, side:0, team:0 }] });
   const { people } = standings([

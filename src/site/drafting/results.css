@@ -39,7 +39,8 @@
 .rs-record form,.rs-record form > label,.rs-record .rs-teams label { display:grid; gap:10px; }
 .rs-record form { gap:12px; }
 .rs-record fieldset { border:1px solid var(--line); border-radius:8px; }
-.rs-record fieldset label { margin-right:32px; }
+.rs-record fieldset label { margin-right:16px; white-space:nowrap; }
+.rs-record #rs-draw-note:not([hidden]) { display:block; margin-top:8px; }
 .rs-record input:not([type=radio]),.rs-record select { width:100%; min-width:0; max-width:none; padding:10px; border:1px solid var(--line); background:var(--surface-2); color:var(--text); border-radius:6px; }
 .rs-teams { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
 .rs-record form button { max-width:none; }
@@ -95,6 +96,9 @@
 .rs-captain bdi { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .rs-winner i { outline:2px solid var(--gold); outline-offset:2px; }
 .rs-winner bdi { font-weight:var(--fw-bold); }
+.rs-captains:has(.rs-draw) { grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); }
+.rs-draw { color:var(--text); background:var(--surface-2); border:1px solid var(--line-strong); border-radius:var(--r-pill); padding:2px 9px; }
+.rs-draw + .rs-captain i { background:#ff6464; }
 
 .rs-record .rs-access input { letter-spacing:.15em; }
 .rs-record .rs-access input::-ms-reveal { display:none; }

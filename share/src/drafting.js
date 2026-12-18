@@ -1,6 +1,6 @@
 import { details, isReplay, replayText, fromBase64 } from "./replay.js";
 
-import { maxReplayBytes, replayNames } from "../../src/shared/draft-replay.js";
+import { allowsDraw, DRAW, maxReplayBytes, replayNames } from "../../src/shared/draft-replay.js";
 
 // Both methods submit actual bytes. Never trust a filename, URL or client flag.
 async function validReplay(file, roster) {
@@ -86,7 +86,8 @@ async function results(request, env, db, live) {
     if (!Array.isArray(input)) return reply(400);
     const players = input.map(({ side, team, captain }) => ({ side, name:"", team, captain: captain === true }));
     const valid = (s, length) => typeof s === "string" && s.trim() && s.length <= length;
-    if (!valid(map, 512) || !valid(label, 256) || ![0,1].includes(winner) ||
+    if (!valid(map, 512) || !valid(label, 256) ||
+        !(winner === 0 || winner === 1 || (winner === DRAW && allowsDraw(players))) ||
         players.length > 10 ||
         new Set(players.map(p => p.side)).size !== players.length ||
         !players.every(p => Number.isInteger(p.side) && p.side >= 0 && p.side < 10 && [0,1].includes(p.team)) ||

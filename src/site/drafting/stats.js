@@ -1,3 +1,5 @@
+import { DRAW } from "../../shared/draft-replay.js";
+
 export function canRecord(draft, active) {
   const teams = new Set();
   for (const side of active) {
@@ -17,6 +19,7 @@ export function draftMode(players) {
 export function standings(games, column = "rate", ascending = false) {
   const people = new Map(), maps = new Map();
   for (const game of games) {
+    if (game.winner === DRAW) continue;
     if (!maps.has(game.map)) maps.set(game.map, { label: game.label, games: 0, colours: new Map() });
     const map = maps.get(game.map);
     map.games++;

@@ -1472,7 +1472,9 @@ async function showDraftReplays(matches,games) {
         <i></i><bdi>${escape(name || colour)}</bdi>
       </span>`;
     });
-    return `<div class="rs-captains" role="group" aria-label="${game.winner == null ? "Captains, winner unknown" : "Captains"}">${teams.join("")}</div>`;
+    const draw = game.winner === matches.DRAW;
+    const label = draw ? "Captains, draw" : game.winner == null ? "Captains, winner unknown" : "Captains";
+    return `<div class="rs-captains" role="group" aria-label="${label}">${teams.join(draw ? '<span class="rs-draw">Draw</span>' : "")}</div>`;
   }
   function draftCard(r) {
     const {game,file} = r;

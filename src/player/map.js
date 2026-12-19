@@ -19,7 +19,7 @@ export function prepareMap(source, size, cities, alreadyRendered) {
 
 // A city's patch of ground, the game's radius-nine circle.
 const HALF = [2, 4, 6, 7, 7, 8, 8, 9, 9, 9, 9, 8, 8, 7, 7, 6, 4, 2];
-function drawCity(context, [x, y]) {
+export function drawCity(context, [x, y]) {
   context.fillStyle = "#ffff00";
   for (let row = 0; row < 18; row++) context.fillRect(Math.trunc(x) - HALF[row], Math.trunc(y) + row - 9, HALF[row] * 2, 1);
 }

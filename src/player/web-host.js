@@ -1,7 +1,7 @@
-import { SIDE_HEX } from "../shared/sides.js";
 // The browser's answer to the desktop player commands: the WebAssembly engine
 // simulates in a worker and its chunks are kept in memory as the engine wrote them.
 import { chunkHeader } from "./frames.js";
+import { nameLabel } from "./name-label.js";
 
 const base = new URL(import.meta.env.BASE_URL, document.baseURI).href;
 const files = new Map();
@@ -51,27 +51,6 @@ export async function gameAudio() {
     music: null,
     sfx: null,
   };
-}
-
-// The desktop engine renders player names with SDL_ttf. This draws the same
-// picture: the name in its side's colour over eight black copies as an outline.
-const sideColors = SIDE_HEX;
-function nameLabel(text, side) {
-  const canvas = document.createElement("canvas"),
-    context = canvas.getContext("2d"),
-    font = '60px "Arial Narrow", Arial, sans-serif';
-  context.font = font;
-  const metrics = context.measureText(text),
-    ascent = Math.ceil(metrics.fontBoundingBoxAscent);
-  canvas.width = Math.max(1, Math.ceil(metrics.width)) + 3;
-  canvas.height = ascent + Math.ceil(metrics.fontBoundingBoxDescent) + 3;
-  context.font = font;
-  context.fillStyle = "#000";
-  for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [-1, 1], [1, -1], [1, 1]])
-    context.fillText(text, Math.trunc(1.5 + dx * 1.5), Math.trunc(1.5 + dy * 1.5) + ascent);
-  context.fillStyle = sideColors[side] ?? "#c8c8c8";
-  context.fillText(text, 1, 1 + ascent);
-  return { text, size: [canvas.width, canvas.height], image: canvas.toDataURL("image/png").split(",")[1] };
 }
 
 let replay = null;

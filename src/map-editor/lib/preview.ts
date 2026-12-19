@@ -3,6 +3,7 @@
 // (territory.rs), and shock units come from its experiment layout rule
 // (deployments.rs, try_convert).
 import type { MapData, Point } from './types';
+import { worldSize } from '../../shared/world.js';
 
 /**
  * Experiment matches turn every fifth infantry of a team, counted back from the
@@ -83,8 +84,7 @@ export interface TerritoryPreview {
  * grid is recomputed until the city colors settle, as the first ticks would.
  */
 export function startingTerritory(data: MapData, teams: number, editorWidth: number, scale: number): TerritoryPreview | null {
-  const gameWidth = editorWidth === 960 ? 1600 : 1920;
-  const gameHeight = editorWidth === 960 ? 900 : 1080;
+  const [gameWidth, gameHeight] = worldSize(editorWidth);
   const width = Math.floor(gameWidth / 10);
   const height = Math.floor(gameHeight / 10);
   // Units in the engine's order: each team's infantry, then its tanks.

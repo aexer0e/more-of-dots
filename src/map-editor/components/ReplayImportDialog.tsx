@@ -191,17 +191,19 @@ interface ReplayListItem {
 
 export type ReplaySource = MapSource;
 
-// The two terrain sizes the game's maps use, and the battlefield each plays on.
+// The terrain sizes the game's maps use, and the battlefield each plays on. The
+// large one is the size of the game's biggest free-for-all maps.
 const MAP_SIZES = [
-  { large: false, label: '960 × 540', detail: '1600 × 900 battlefield' },
-  { large: true, label: '1920 × 1080', detail: '1920 × 1080 battlefield' },
+  { width: 960, label: '960 × 540', detail: '1600 × 900 battlefield' },
+  { width: 1920, label: '1920 × 1080', detail: '1920 × 1080 battlefield' },
+  { width: 3840, label: '3840 × 2160', detail: '3840 × 2160 battlefield' },
 ];
 
-function NewMapPanel({ onCreate }: { onCreate: (name: string, teams: number, large: boolean) => void }) {
+function NewMapPanel({ onCreate }: { onCreate: (name: string, teams: number, width: number) => void }) {
   const [name, setName] = useState('Untitled map');
   const [teams, setTeams] = useState(2);
-  const [large, setLarge] = useState(false);
-  const create = () => onCreate(name.trim() || 'Untitled map', teams, large);
+  const [width, setWidth] = useState(960);
+  const create = () => onCreate(name.trim() || 'Untitled map', teams, width);
   return (
     <form className="map-new" role="tabpanel" onSubmit={(event) => { event.preventDefault(); create(); }}>
       <label className="map-new-field">
@@ -222,7 +224,7 @@ function NewMapPanel({ onCreate }: { onCreate: (name: string, teams: number, lar
         <span id="mapNewSize">Size</span>
         <div className="map-new-choice" role="radiogroup" aria-labelledby="mapNewSize">
           {MAP_SIZES.map((size) => (
-            <button key={size.label} type="button" role="radio" aria-checked={large === size.large} onClick={() => setLarge(size.large)}>
+            <button key={size.label} type="button" role="radio" aria-checked={width === size.width} onClick={() => setWidth(size.width)}>
               {size.label}<small>{size.detail}</small>
             </button>
           ))}
@@ -241,7 +243,7 @@ interface ReplayImportDialogProps {
   error: string;
   onCancel: () => void;
   /** Makes a new, empty map from the first tab. */
-  onCreate: (name: string, teams: number, large: boolean) => void;
+  onCreate: (name: string, teams: number, width: number) => void;
   onImport: (name: string, source: ReplaySource) => void;
   /** Replays (.rep) and map files (.txt) chosen or dropped on the file tab. */
   onImportFiles: (files: File[]) => void;

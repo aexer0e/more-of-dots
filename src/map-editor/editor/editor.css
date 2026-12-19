@@ -108,6 +108,9 @@
 .mod-editor.mod-editor[data-tool="move"] .stage canvas.sim { cursor: default; }
 .mod-editor.mod-editor[data-tool="hand"] .stage canvas.sim { cursor: grab; }
 .mod-editor.mod-editor .stage canvas.match { z-index: 1; cursor: default; }
+/* The large maps' layers (units, front lines) stack over the canvas they belong to and take no pointer input. */
+.mod-editor.mod-editor .stage canvas.game-layer { pointer-events: none; cursor: inherit; }
+.mod-editor.mod-editor .stage canvas.match ~ canvas.game-layer { z-index: 1; }
 .mod-editor.mod-editor .stage-note { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 8px 14px; border-radius: 8px; background: rgba(14, 17, 16, 0.85); font-size: 12.5px; pointer-events: none; text-align: center; max-width: 80%; }
 .mod-editor.mod-editor[data-running="true"] [data-edit] { opacity: 0.35; pointer-events: none; }
 

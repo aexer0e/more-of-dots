@@ -61,10 +61,10 @@ export const mapStore = {
     return cloneStoredMapRecord(saved);
   },
 
-  /** A new empty map; `large` gives a 1920 x 1080 terrain instead of 960 x 540.
-   * It has no file (status "unsaved") until its first save. */
-  async create(name: string, teams = 2, large = false) {
-    const map = await invoke<StoredMap>('create_map', { name, teams, large });
+  /** A new empty map with a terrain `width` pixels wide: 960 x 540, 1920 x 1080
+   * or 3840 x 2160. It has no file (status "unsaved") until its first save. */
+  async create(name: string, teams = 2, width = 960) {
+    const map = await invoke<StoredMap>('create_map', { name, teams, width });
     return cloneStoredMapRecord(map);
   },
 

@@ -197,10 +197,10 @@ export default function MapEditorApp() {
     setMaps((current) => upsertMap(current.filter((entry) => entry.id !== map.id), renamed));
   }
 
-  async function handleCreateMap(name: string, teams: number, large: boolean) {
+  async function handleCreateMap(name: string, teams: number, width: number) {
     setImportOpen(false);
     try {
-      const created = await mapStore.create(name, teams, large);
+      const created = await mapStore.create(name, teams, width);
       setNewMap(created);
       setScreen({ kind: 'editor', mapId: created.id });
     } catch (nextError) {
@@ -303,7 +303,7 @@ export default function MapEditorApp() {
             busy={importBusy}
             error={importError}
             onCancel={() => setImportOpen(false)}
-            onCreate={(name, teams, large) => void handleCreateMap(name, teams, large)}
+            onCreate={(name, teams, width) => void handleCreateMap(name, teams, width)}
             onImport={(name, source) => void handleImportReplay(name, source)}
             onImportFiles={(files) => void handleImportFiles(files)}
             importedCodes={importedCodes}

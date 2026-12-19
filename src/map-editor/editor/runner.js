@@ -6,8 +6,10 @@
 import { battlefieldArt } from "../../shared/unit-art.js";
 import { SIDE_LABELS } from "../../shared/sides.js";
 import { Game } from "../../play/game.js";
-import { readTerrain } from "../../play/orders.js";
+import { readTerrain, unpackGroups } from "../../play/orders.js";
 import { prepareMap } from "../../player/map.js";
+import { drawTerritoryLabels } from "../../player/overlays.js";
+import { nameCanvas } from "../../player/name-label.js";
 
 const NAMES = SIDE_LABELS;
 
@@ -28,8 +30,8 @@ class LocalRoom {
     this.pending = new Map();
   }
   send(message) {
-    if (message.type !== "command" || !message.orders) return;
-    for (const [id, points] of message.orders) {
+    if (message.type !== "command") return;
+    for (const [id, points] of [...(message.orders || []), ...unpackGroups(message.groups)]) {
       this.pending.delete(id);
       this.pending.set(id, points);
     }
@@ -78,6 +80,16 @@ export class TestMatch extends Game {
     const surface = await createImageBitmap(await image(`data:image/png;base64,${staticRecord.rendered_map_surface || staticRecord.source_map_surface}`));
     this.renderer.texture("map", prepareMap(surface, this.mapSize, staticRecord.static_core.city_positions, !!staticRecord.rendered_map_surface));
     await Promise.all(battlefieldArt.map(async (name) => this.renderer.texture(name, await createImageBitmap(await image(`${this.base}player-assets/${name}.png`)))));
+    // Three or more teams show each team's name and stats on its territory, as the game does.
+    this.labels = [];
+    if (this.sides > 2) {
+      await Promise.all(["swords_icon", "coin_icon", "cross_icon"].map(async (name) => this.renderer.texture(name, await createImageBitmap(await image(`${this.base}player-assets/${name}.png`)))));
+      for (let side = 0; side < this.sides; side++) {
+        const key = `label-${side}`, picture = nameCanvas(NAMES[side], side);
+        this.renderer.texture(key, await createImageBitmap(picture));
+        this.labels.push({ key, size: [picture.width, picture.height], side, slot: 0 });
+      }
+    }
     await new Promise((resolve) => {
       this.firstFrame = resolve;
       this.request([]);
@@ -135,6 +147,13 @@ export class TestMatch extends Game {
       this.side = side;
       delete this.hud;
     }
+  }
+
+  /** Two teams keep the corner stats and name column; more show theirs on their territory. */
+  drawSides(r, state, options) {
+    if (this.sides > 2) {
+      if (options.stats || options.players) drawTerritoryLabels(r, state, this.mapSize, options, this.labels);
+    } else super.drawSides(r, state, options);
   }
 
   canvasPoint(event) {

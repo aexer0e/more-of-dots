@@ -9,11 +9,13 @@
 // pixels it will change, and placing tools show the sprite.
 //
 // Coordinates are the game's: a 960 x 540 terrain image is played at 1600 x 900,
-// any other size at 1920 x 1080 (engine/replay-sim/src/replay.rs).
-import { SIDE_LABELS, SIDE_NAMES } from "../../shared/sides.js";
-import { dotNames, startingSprite, unitDiameter, usesDots } from "../../shared/unit-art.js";
+// the large 3840 x 2160 one at its own size and any other at 1920 x 1080
+// (engine/replay-sim/src/replay.rs).
+import { SIDE_LABELS, sidePalette } from "../../shared/sides.js";
+import { battlefieldArt, unitSprite, unitSize, usesDots } from "../../shared/unit-art.js";
+import { worldSize } from "../../shared/world.js";
 import { Game } from "../../play/game.js";
-import { prepareMap } from "../../player/map.js";
+import { drawCity } from "../../player/map.js";
 import { startingTerritory, shockIndexes } from "../lib/preview";
 import { extract } from "./contours.js";
 
@@ -21,16 +23,16 @@ import { extract } from "./contours.js";
 let W = 960, H = 540, WORLD = [1600, 900], SCALE = 0.6;
 function setSize(width, height) {
   [W, H] = [width, height];
-  // A 960 x 540 terrain covers a 1600 x 900 battlefield, the free-for-all maps' 3840 x 2160
-  // terrain is its own size, and any other covers 1920 x 1080.
-  WORLD = width === 960 ? [1600, 900] : width >= 3840 ? [width, height] : [1920, 1080];
+  WORLD = worldSize(width);
   SCALE = W / WORLD[0];
 }
 export const TERRAIN = [
   ["Plains", "#A1C246"], ["Forest", "#388336"], ["River", "#279BFF"], ["Snow", "#E3F2F2"],
   ["Mud", "#784B23"], ["Sand", "#EEE3B0"], ["Hill", "#888A87"], ["Mountain", "#6D6B6F"],
 ];
-const COLORS = SIDE_NAMES;
+const WATER_SAMPLES = [[0, 0], [8, 0], [5, 5], [0, 8], [-5, 5], [-8, 0], [-5, -5], [0, -8], [5, -5]];
+// The teams' colours as the editor's screen shows them (screen.js).
+const TEAM_FILL = sidePalette(["#4b8dff", "#eb5a58", "#b881ff", "#ff9c47"]);
 const rgb = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
 const nameOf = (r, g, b) => TERRAIN.find(([, hex]) => { const c = rgb(hex); return c[0] === r && c[1] === g && c[2] === b; })?.[0] ?? "Terrain";
 export { shockIndexes };
@@ -60,23 +62,37 @@ class Painter extends Game {
     Object.assign(this.options, { stats: false, players: false, health: false, morale: false });
     this.mapSize = WORLD;
     this.showLines = true;
-    this.overlay = null;
+    // Hover previews change independently of the terrain, units and front lines.
+    this.preview = document.createElement("canvas");
+    this.preview.style.pointerEvents = "none";
+    this.preview.style.position = "absolute";
+    canvas.after(this.preview);
   }
   async boot() {
-    const names = ["capital", "city_icon", ...dotNames];
-    for (const color of COLORS) names.push(`${color}_flag`, `${color}_infantry_100`, `${color}_tank_100`, `${color}_motorised_100`);
-    await Promise.all(names.map(async (name) => this.renderer.texture(name, await bitmap(`${this.base}player-assets/${name}.png`))));
+    await Promise.all(battlefieldArt.map(async (name) => this.renderer.texture(name, await bitmap(`${this.base}player-assets/${name}.png`))));
   }
   canvasPoint(event) {
     const rect = this.canvas.getBoundingClientRect();
     return [((event.clientX - rect.left) * this.canvas.width) / rect.width, ((event.clientY - rect.top) * this.canvas.height) / rect.height];
   }
   paint(now) {
-    const state = this.state, saved = state.render;
-    if (!this.showLines) state.render = { ...saved, contours: [] };
-    super.paint(now);
-    state.render = saved;
-    this.overlay?.(this.renderer.context);
+    this.layout();
+    const { width, height } = this.canvas;
+    const { zoom, x, y } = this.renderer.view;
+    const view = [width, height, zoom, x, y].join();
+    if (this.lastState !== this.state || this.lastView !== view) {
+      const saved = this.state.render;
+      if (!this.showLines) this.state.render = { ...saved, contours: [] };
+      super.paint(now);
+      this.state.render = saved;
+      this.lastState = this.state;
+      this.lastView = view;
+    }
+    const layer = this.preview;
+    if (layer.width !== width || layer.height !== height) [layer.width, layer.height] = [width, height];
+    const context = layer.getContext("2d");
+    context.clearRect(0, 0, width, height);
+    this.overlay(context);
   }
   hud() {}
   keyDown() {}
@@ -209,7 +225,7 @@ export class MockupMap {
     this.path = null;
     this.symmetry = "off";
     this.team = 0;
-    this.layers = { lines: true, shocks: true, duo: false, units: true, cities: true, bridges: true };
+    this.layers = { lines: true, shocks: false, duo: false, units: true, cities: true, bridges: true };
     this.selection = [];
     this.undoStack = [];
     this.redoStack = [];
@@ -243,15 +259,41 @@ export class MockupMap {
 
   // Drawing ------------------------------------------------------------------
 
-  surface() {
-    const canvas = new OffscreenCanvas(...WORLD), context = canvas.getContext("2d");
+  surface(dirty) {
+    const canvas = this.picture ??= new OffscreenCanvas(...WORLD);
+    const context = canvas.getContext("2d");
+    context.save();
+    if (dirty) {
+      const { x, y, w, h } = dirty;
+      context.beginPath();
+      context.rect(Math.floor(x / SCALE), Math.floor(y / SCALE), Math.ceil(w / SCALE) + 2, Math.ceil(h / SCALE) + 2);
+      context.clip();
+    }
     context.imageSmoothingEnabled = false;
     context.drawImage(this.terrainCanvas, 0, 0, ...WORLD);
     if (this.layers.bridges) {
       context.fillStyle = "rgb(100,60,10)";
       for (const bridge of this.model.bridges) this.bridgePath(context, bridge), context.fill();
     }
-    return prepareMap(canvas, WORLD, this.layers.cities ? this.model.cities : [], false);
+    if (this.layers.cities) for (const city of this.model.cities) drawCity(context, city);
+    context.restore();
+    return canvas;
+  }
+
+  // Preview the settled boat after the simulation's embarkation delay.
+  afloat([x, y]) {
+    const data = this.pixels.data;
+    return WATER_SAMPLES.every(([dx, dy]) => {
+      const u = Math.floor((x + dx) * SCALE), v = Math.floor((y + dy) * SCALE);
+      const i = (v * W + u) * 4;
+      if (u < 0 || u >= W || v < 0 || v >= H || data[i] !== 39 || data[i + 1] !== 155 || data[i + 2] !== 255) return false;
+      const px = x + dx, py = y + dy;
+      return !this.model.bridges.some(([[ax, ay], [bx, by]]) => {
+        const vx = bx - ax, vy = by - ay;
+        const t = ((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy);
+        return t >= 0 && t <= 1 && Math.hypot(px - ax - t * vx, py - ay - t * vy) <= 7.5;
+      });
+    });
   }
 
   /** A bridge's outline as the engine rasterizes it: 15 units wide. */
@@ -285,7 +327,7 @@ export class MockupMap {
     const showCities = this.layers.cities;
     return {
       frame: 1,
-      dots: dots.map((dot, id) => ({ id, color: dot.side, type: dot.type, health: dot.max, max_health: dot.max, position: [...dot.position], ship: false, ship_timer: 0, path: [] })),
+      dots: dots.map((dot, id) => ({ id, color: dot.side, type: dot.type, health: dot.max, max_health: dot.max, position: [...dot.position], ship: this.afloat(dot.position), ship_timer: 0, path: [] })),
       core: {
         cities: showCities ? cities.map((position, i) => ({ position, color: owners[i] })) : [],
         capitals: showCities ? capitals.filter((i) => cities[i]).map((i) => ({ position: cities[i] })) : [],
@@ -310,20 +352,35 @@ export class MockupMap {
     const paint = () => {
       if (!this.drawing) return;
       this.drawing = false;
+      clearTimeout(this.drawTimer);
+      this.commitBrush();
       if (this.painter.state) this.painter.paint(performance.now());
     };
     // Animation frames pause in a hidden page; a timer still draws there.
     requestAnimationFrame(paint);
-    setTimeout(paint, 100);
+    this.drawTimer = setTimeout(paint, 100);
   }
 
   // Terrain ------------------------------------------------------------------
 
+  // Coalesce pointer samples into one clipped terrain update per frame.
+  commitBrush() {
+    const dirty = this.dirtyBrush;
+    if (!dirty) return;
+    this.dirtyBrush = null;
+    const { x, y, w, h } = dirty;
+    this.terrainContext.putImageData(this.pixels, 0, 0, x, y, w, h);
+    this.surface(dirty);
+    this.painter.lastState = null;
+    for (const dot of this.painter.state.dots) dot.ship = this.afloat(dot.position);
+  }
+
   /** Writes changed pixels back to the terrain image and redraws the map. */
   flush() {
+    this.dirtyBrush = null;
     this.terrainContext.putImageData(this.pixels, 0, 0);
     this.terrainVersion++;
-    this.labels = null;
+    this.regions = null;
     this.rebuild();
   }
 
@@ -343,6 +400,10 @@ export class MockupMap {
   }
 
   stamp([cx, cy], color) {
+    const d = this.dirtyBrush, r = Math.ceil(this.size / 2);
+    const x = Math.min(d?.x ?? W, cx - r), y = Math.min(d?.y ?? H, cy - r);
+    const right = Math.max(d ? d.x + d.w : 0, cx + r + 1), bottom = Math.max(d ? d.y + d.h : 0, cy + r + 1);
+    this.dirtyBrush = { x, y, w: right - x, h: bottom - y };
     const offsets = brushMask(this.size, this.shape), data = this.pixels.data;
     for (let i = 0; i < offsets.length; i += 2) {
       const x = cx + offsets[i], y = cy + offsets[i + 1];
@@ -353,6 +414,8 @@ export class MockupMap {
   }
 
   strokeTo(from, to, color) {
+    this.regions = null;
+    this.terrainVersion++;
     const a = this.toSurface(from), b = this.toSurface(to);
     const steps = Math.max(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]), 1);
     for (let i = 0; i <= steps; i++) {
@@ -577,37 +640,59 @@ export class MockupMap {
     return image;
   }
 
-  /** Connected areas of one terrain, for the bucket and its preview. */
-  regions() {
-    if (this.labels) return this.labels;
-    const data = this.pixels.data, labels = new Int32Array(W * H).fill(-1);
-    let next = 0;
-    const same = (a, b) => data[a * 4] === data[b * 4] && data[a * 4 + 1] === data[b * 4 + 1] && data[a * 4 + 2] === data[b * 4 + 2];
-    for (let start = 0; start < W * H; start++) {
-      if (labels[start] >= 0) continue;
-      const id = next++, stack = [start];
-      labels[start] = id;
-      while (stack.length) {
-        const i = stack.pop(), x = i % W;
-        for (const n of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W])
-          if (n >= 0 && n < W * H && labels[n] < 0 && same(i, n)) { labels[n] = id; stack.push(n); }
-      }
-    }
-    this.labels = labels;
-    this.regionMasks = new Map();
-    return labels;
-  }
-
+  // Discover only the connected area under the pointer. Keep horizontal runs
+  // for both the preview and the fill, so neither scans unrelated pixels.
   regionAt(world) {
     const [x, y] = this.toSurface(world);
-    if (x < 0 || y < 0 || x >= W || y >= H) return -1;
-    return this.regions()[y * W + x];
+    if (x < 0 || y < 0 || x >= W || y >= H) return null;
+    const start = y * W + x;
+    const { labels, areas } = this.regions ??= { labels: new Uint32Array(W * H), areas: [null] };
+    if (labels[start]) return areas[labels[start]];
+    const pixels = new Uint32Array(this.pixels.data.buffer), color = pixels[start] & 0xffffff;
+    const runs = [], stack = [start], id = areas.length;
+    const matches = (i) => !labels[i] && (pixels[i] & 0xffffff) === color;
+    let left = W, right = 0, top = H, bottom = 0;
+    while (stack.length) {
+      const seed = stack.pop();
+      if (!matches(seed)) continue;
+      const row = Math.floor(seed / W), base = row * W;
+      let a = seed, b = seed + 1;
+      while (a > base && matches(a - 1)) a--;
+      while (b < base + W && matches(b)) b++;
+      labels.fill(id, a, b);
+      runs.push(a, b);
+      left = Math.min(left, a - base);
+      right = Math.max(right, b - base);
+      top = Math.min(top, row);
+      bottom = Math.max(bottom, row);
+      for (const offset of [-W, W]) {
+        if (a + offset < 0 || a + offset >= pixels.length) continue;
+        let inside = false;
+        for (let i = a + offset; i < b + offset; i++) {
+          const hit = matches(i);
+          if (hit && !inside) stack.push(i);
+          inside = hit;
+        }
+      }
+    }
+    const area = { runs, left, right, top, bottom };
+    areas.push(area);
+    return area;
   }
 
-  fillRegion(world, color) {
-    const labels = this.regions(), data = this.pixels.data;
-    const ids = new Set(this.mirrors(world).map((p) => this.regionAt(p)).filter((id) => id >= 0));
-    for (let i = 0; i < labels.length; i++) if (ids.has(labels[i])) { data[i * 4] = color[0]; data[i * 4 + 1] = color[1]; data[i * 4 + 2] = color[2]; }
+  fillAreas(world, hex) {
+    return new Set(this.mirrors(world).filter((p) => this.terrainAt(p) !== hex).map((p) => this.regionAt(p)).filter(Boolean));
+  }
+
+  fillRegion(world, hex) {
+    const areas = this.fillAreas(world, hex);
+    if (!areas.size) return;
+    this.record();
+    const pixels = new Uint32Array(this.pixels.data.buffer);
+    const [r, g, b] = rgb(hex), color = r | (g << 8) | (b << 16) | 0xff000000;
+    for (const { runs } of areas)
+      for (let i = 0; i < runs.length; i += 2) pixels.fill(color, runs[i], runs[i + 1]);
+    this.flush();
   }
 
   terrainAt(world) {
@@ -800,6 +885,49 @@ export class MockupMap {
     return owner !== null && !this.model.capitals.some((i) => this.model.cities[i] && this.cityOwner(this.model.cities[i]) === owner);
   }
 
+  /** The recolor brush's reach around its centre, in world units: the brush size,
+   * and never less than a unit's own radius, so a click on a unit always takes it. */
+  recolorRadius() {
+    return Math.max(this.size / SCALE / 2, 12);
+  }
+
+  /** Gives every unit within the recolor brush at `world` (and its mirrored copies,
+   * each for the team after) to the brush's team. `before` runs once, before the
+   * first change. Returns whether a unit changed team. Cities follow on their
+   * own: a city starts with the team of its nearest unit. */
+  recolorAt(world, before) {
+    const radius = this.recolorRadius(), moves = [];
+    this.mirrors(world).forEach((point, copy) => {
+      const team = this.mirrorTeam(this.team, copy);
+      for (const kind of ["infantry", "tanks"])
+        this.model[kind].forEach((list, side) => list.forEach((p, index) => {
+          if (side !== team && (p[0] - point[0]) ** 2 + (p[1] - point[1]) ** 2 <= radius * radius && !moves.some((m) => m.kind === kind && m.side === side && m.index === index))
+            moves.push({ kind, side, index, point: p, team });
+        }));
+    });
+    if (!moves.length) return false;
+    before?.();
+    this.removeObjects(moves.map((m) => [m.kind, m.side, m.index]));
+    // Added in their original order, as placing them one by one would.
+    for (const m of moves.sort((a, b) => a.index - b.index)) {
+      if (m.kind === "infantry") this.addInfantry(m.team, m.point);
+      else this.model.tanks[m.team].push(m.point);
+    }
+    return true;
+  }
+
+  /** The recolor brush from `from` to `to`, in steps of half its reach. */
+  recolorAlong(press, from, to) {
+    const step = this.recolorRadius() / 2, distance = Math.hypot(to[0] - from[0], to[1] - from[1]);
+    const steps = Math.max(1, Math.ceil(distance / step));
+    let changed = false;
+    for (let i = from === to ? steps : 1; i <= steps; i++) {
+      const t = i / steps, point = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t];
+      changed = this.recolorAt(point, () => { if (!press.recorded) { this.record(); press.recorded = true; } }) || changed;
+    }
+    if (changed) this.rebuild({ terrain: false });
+  }
+
   place(tool, world) {
     const points = this.mirrors(world.map(Math.round));
     points.forEach((point, copy) => {
@@ -828,6 +956,7 @@ export class MockupMap {
     canvas.addEventListener("pointerdown", (event) => {
       if (event.button !== 0 && event.button !== 2) return;
       const world = this.world(event), back = event.button === 2;
+      this.hover = world;
       let tool = this.tool;
       if (event.altKey && PAINT_TOOLS.includes(tool)) tool = "picker";
       if (this.spaceHeld) tool = "hand";
@@ -849,11 +978,13 @@ export class MockupMap {
       } else if (tool === "brush") {
         this.record();
         this.strokeTo(world, world, color);
-        this.flush();
+        this.hooks.change?.(this);
+        this.draw();
+      } else if (tool === "recolor") {
+        if (back) this.press = null;
+        else this.recolorAlong(this.press, world, world);
       } else if (tool === "bucket") {
-        this.record();
-        this.fillRegion(world, color);
-        this.flush();
+        this.fillRegion(world, back ? this.back : this.front);
         this.press = null;
       } else if (tool === "picker") {
         const hex = this.terrainAt(world);
@@ -900,9 +1031,9 @@ export class MockupMap {
         press.shift = event.shiftKey;
         const tool = press.tool;
         if (tool === "smooth") this.smoothAlong(press, press.last, world);
+        else if (tool === "recolor") this.recolorAlong(press, press.last, world);
         else if (tool === "brush") {
           this.strokeTo(press.last, world, rgb(press.back ? this.back : this.front));
-          this.flush();
         } else if (tool === "lasso") press.points.push(world);
         else if (tool === "hand") {
           const point = this.painter.canvasPoint(event);
@@ -975,17 +1106,21 @@ export class MockupMap {
     return this.brushCache;
   }
 
-  regionImage(id, hex) {
-    const key = `${this.terrainVersion}:${id}:${hex}`;
-    this.regionMasks ??= new Map();
-    if (!this.regionMasks.has(key)) {
-      const labels = this.regions(), canvas = new OffscreenCanvas(W, H), context = canvas.getContext("2d"), out = context.createImageData(W, H), [r, g, b] = rgb(hex);
-      for (let i = 0; i < labels.length; i++) if (labels[i] === id) { out.data[i * 4] = r; out.data[i * 4 + 1] = g; out.data[i * 4 + 2] = b; out.data[i * 4 + 3] = 255; }
-      context.putImageData(out, 0, 0);
-      if (this.regionMasks.size > 6) this.regionMasks.clear();
-      this.regionMasks.set(key, canvas);
+  regionImage(area, hex) {
+    if (area.hex === hex) return area.canvas;
+    const { runs, left, right, top, bottom } = area;
+    const canvas = new OffscreenCanvas(right - left, bottom - top + 1);
+    const context = canvas.getContext("2d");
+    context.fillStyle = hex;
+    for (let i = 0; i < runs.length; i += 2) {
+      const a = runs[i];
+      context.fillRect(a % W - left, Math.floor(a / W) - top, runs[i + 1] - a, 1);
     }
-    return this.regionMasks.get(key);
+    const cache = this.regions.images ??= [];
+    if (!area.canvas) cache.push(area);
+    if (cache.length > 6) Object.assign(cache.shift(), { canvas: null, hex: null });
+    Object.assign(area, { canvas, hex });
+    return canvas;
   }
 
   drawOverlay(context) {
@@ -1012,26 +1147,38 @@ export class MockupMap {
       context.setLineDash([]);
     }
 
-    if (hover && !press && (tool === "brush" || tool === "line" || (tool === "curve" && this.curveStyle !== "fill" && !this.path) || (tool === "shape" && this.figureStyle === "outline" && !this.path))) {
+    const showBrush = tool === "brush" || (!press && (tool === "line" ||
+      (tool === "curve" && this.curveStyle !== "fill" && !this.path) ||
+      (tool === "shape" && this.figureStyle === "outline" && !this.path)));
+    if (hover && showBrush) {
       // The brush's own pixels in the colour it will paint.
-      const { canvas, from } = this.brushImage(this.front);
+      const { canvas, from } = this.brushImage(hex);
       context.globalAlpha = 0.85;
       for (const p of this.mirrors(this.toSurface(hover), true)) {
         const [x, y] = toCanvas([(p[0] + from) / SCALE, (p[1] + from) / SCALE]);
         context.drawImage(canvas, x, y, this.size * px, this.size * px);
       }
       context.globalAlpha = 1;
-      const [cx, cy] = toCanvas(hover);
-      outline(() => { context.beginPath(); if (this.shape === "square") context.rect(cx - (this.size * px) / 2, cy - (this.size * px) / 2, this.size * px, this.size * px); else context.arc(cx, cy, (this.size * px) / 2, 0, Math.PI * 2); });
     }
 
     if (hover && !press && tool === "bucket") {
-      // The area the bucket would fill, in the colour it would fill it with.
-      const ids = new Set(this.mirrors(hover).map((p) => this.regionAt(p)).filter((id) => id >= 0));
-      context.globalAlpha = 0.8;
-      const [x0, y0] = toCanvas([0, 0]), [x1, y1] = toCanvas(WORLD);
-      for (const id of ids) context.drawImage(this.regionImage(id, this.front), x0, y0, x1 - x0, y1 - y0);
+      context.globalAlpha = 0.42;
+      for (const area of this.fillAreas(hover, hex)) {
+        const image = this.regionImage(area, hex);
+        const [x, y] = toCanvas([area.left / SCALE, area.top / SCALE]);
+        context.drawImage(image, x, y, image.width * px, image.height * px);
+      }
       context.globalAlpha = 1;
+    }
+
+    if (hover && showBrush) {
+      const [x, y] = toCanvas(hover);
+      const radius = this.size * px / 2;
+      outline(() => {
+        context.beginPath();
+        if (this.shape === "square") context.rect(x - radius, y - radius, radius * 2, radius * 2);
+        else context.arc(x, y, radius, 0, Math.PI * 2);
+      });
     }
 
     // Line and shape while dragged, polygon and curve while clicked: the pixels they paint.
@@ -1112,16 +1259,38 @@ export class MockupMap {
       context.globalAlpha = 1;
     }
 
+    if (hover && tool === "recolor") {
+      // The brush's reach, in the colour of the team it gives units to.
+      this.mirrors(hover).forEach((p, copy) => {
+        const [cx, cy] = toCanvas(p), r = this.recolorRadius() * unit;
+        context.beginPath();
+        context.arc(cx, cy, r, 0, Math.PI * 2);
+        context.fillStyle = TEAM_FILL[this.mirrorTeam(this.team, copy)] ?? "rgba(255,255,255,0.2)";
+        context.globalAlpha = 0.25;
+        context.fill();
+        context.globalAlpha = 1;
+        for (const [color, dash] of [["rgba(0,0,0,0.6)", []], ["rgba(255,255,255,0.85)", [4, 4]]]) {
+          context.setLineDash(dash);
+          context.lineWidth = 1;
+          context.strokeStyle = color;
+          context.stroke();
+        }
+        context.setLineDash([]);
+      });
+    }
+
     if (hover && !press && (tool === "infantry" || tool === "tank")) {
       // The sprite the unit will have, for each team it is placed for.
       this.mirrors(hover).forEach((p, copy) => {
         const team = this.mirrorTeam(this.team, copy);
         const type = tool === "infantry" && this.layers.shocks && this.nextIsShock(team) ? "motorised" : tool;
-        const sprite = painter.renderer.sources.get(startingSprite(this.teams, team, type));
+        const dot = { color: team, type, ship: this.afloat(p), health: 1, max_health: 1 };
+        const outlined = usesDots(this.teams);
+        const sprite = painter.renderer.sources.get(unitSprite(dot, outlined));
         const [x, y] = toCanvas(p);
         context.globalAlpha = 0.7;
-        const size = unitDiameter(type, usesDots(this.teams)) * unit;
-        if (sprite) context.drawImage(sprite, x - size / 2, y - size / 2, size, size);
+        const [w, h] = unitSize(dot, outlined).map((n) => n * unit);
+        if (sprite) context.drawImage(sprite, x - w / 2, y - h / 2, w, h);
       });
       context.globalAlpha = 1;
     }
@@ -1201,6 +1370,7 @@ export class MockupMap {
 
   /** The map in the game's format: the six fields the game reads. */
   toMapData() {
+    this.commitBrush();
     const round = (p) => p.map(Math.round);
     const { infantry, tanks, cities, capitals, bridges } = this.model;
     return {
@@ -1245,6 +1415,7 @@ export class MockupMap {
 
   destroy() {
     this.destroyed = true;
+    this.painter.preview.remove();
     this.painter.canvas.remove();
   }
 

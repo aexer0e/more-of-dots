@@ -1764,6 +1764,13 @@ export class Game {
         if (city) r.draws.push({ type: "circle", position: city.position, radius: 14, color: [0, 0, 0, 0.7], ring: 2 });
       }
     r.lines(held, [0, 0, 0, 1], 3);
+    this.drawSides(r, state, options);
+    r.drawLocal();
+    this.hud(now);
+  }
+
+  /** The sides' stats in the corners and their players' names down the left. */
+  drawSides(r, state, options) {
     if (options.stats) drawStats(r, state);
     if (options.players)
       for (let side = 0, line = 0; side < this.sides; side++)
@@ -1771,8 +1778,6 @@ export class Game {
           r.text(`player-${side}-${line}`, name, [0.00313, 1 - (1 / 30 + line / 18)], sideRgb[side]);
           line++;
         }
-    r.drawLocal();
-    this.hud(now);
   }
 
   hud(now) {

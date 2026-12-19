@@ -25,11 +25,12 @@ const TOOLS = {
   bridge: { name: "Bridge", key: "J", hint: "Drag from one bank to the other. Right-click removes a bridge." },
   infantry: { name: "Infantry", key: "U", hint: "Click to place. Units already placed keep their shock unit status. Right-click removes the nearest unit." },
   tank: { name: "Tank", key: "T", hint: "Click to place. Right-click removes the nearest unit." },
+  recolor: { name: "Recolor", key: "E", hint: "Paint over units to give them to the team. Cities follow: a city starts with the team of its nearest unit." },
   city: { name: "City", key: "C", hint: "Click to place a city; a team's first city becomes its capital. Right-click removes one." },
 };
-const GROUPS = [["move", "hand"], ["brush", "line", "curve", "shape", "lasso", "bucket", "smooth", "picker"], ["bridge"], ["infantry", "tank", "city"]];
+const GROUPS = [["move", "hand"], ["brush", "line", "curve", "shape", "lasso", "bucket", "smooth", "picker"], ["bridge"], ["infantry", "tank", "recolor", "city"]];
 const PAINT = ["brush", "line", "curve", "shape", "lasso", "bucket", "picker"];
-const SYMMETRIC = ["brush", "line", "curve", "shape", "lasso", "bucket", "smooth", "bridge", "infantry", "tank", "city"];
+const SYMMETRIC = ["brush", "line", "curve", "shape", "lasso", "bucket", "smooth", "bridge", "infantry", "tank", "recolor", "city"];
 const FIGURES = [["rect", "frect", "Rectangle"], ["ellipse", "fellipse", "Ellipse"], ["polygon", "fpolygon", "Polygon"]];
 const CURVE_STYLES = [["line", "Line", "An open curve drawn with the brush"], ["loop", "Loop", "A closed curve drawn with the brush"], ["fill", "Fill", "A closed curve, filled"]];
 const STRENGTHS = [[1, "Light", "Removes specks and single-pixel steps. Lines 1 pixel wide go."], [2, "Medium", "Straightens steps a few pixels wide. Lines thinner than 3 pixels go."], [3, "Strong", "Straightens larger steps and rounds corners. Lines thinner than 4 pixels go."]];
@@ -48,6 +49,8 @@ const PATHS = {
   move: '<path d="M5 3l5.5 15 2.2-6.3L19 9.5z"/><path d="M13 13l6 6"/>',
   hand: '<path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11"/><path d="M11 10.5V4a1.5 1.5 0 0 1 3 0v6.5"/><path d="M14 10.5V5.5a1.5 1.5 0 0 1 3 0V13"/><path d="M17 12a1.5 1.5 0 0 1 3 0v2a7 7 0 0 1-7 7h-1a7 7 0 0 1-5.6-2.8L4 15.5a1.6 1.6 0 0 1 2.4-2.1L8 15"/>',
   brush: '<path d="M18.5 3.5l2 2-9.5 9.5-2-2z"/><path d="M9 13c-2.5 0-4 1.6-4 3.8 0 1.4-.8 2.4-2 2.7 1.3 1 3.3 1.5 5 1 2.4-.7 3.6-2.6 3-5z"/>',
+  // The tip is filled with the current team's colour (toolInner).
+  recolor: '<path d="M18.5 3.5l2 2-9.5 9.5-2-2z"/><path d="M9 13c-2.5 0-4 1.6-4 3.8 0 1.4-.8 2.4-2 2.7 1.3 1 3.3 1.5 5 1 2.4-.7 3.6-2.6 3-5z" fill="var(--team)"/>',
   bucket: '<path d="M11 4l8 8-6.5 6.5a2.1 2.1 0 0 1-3 0L4.5 13.5a2.1 2.1 0 0 1 0-3z"/><path d="M5 12h13"/><path d="M20.5 15.5c0 1.6 1 2.3 1 3.3a1 1 0 0 1-2 0c0-1 1-1.7 1-3.3z"/>',
   lasso: '<path d="M7 18.5C3.8 16.9 3 14 3 12c0-5 4-8 9-8s9 3 9 7-4 7-9 7c-1.2 0-2.3-.1-3.3-.4"/><path d="M8.7 17.6c.3 1.4-.4 2.6-1.7 3.1-.9.3-1.8 0-2.2-.7"/>',
   rect: '<rect x="4" y="5" width="16" height="14" rx="1" stroke-dasharray="3 2.4"/><rect x="8" y="9" width="8" height="6" fill="currentColor" stroke="none" opacity="0.6"/>',
@@ -93,7 +96,8 @@ export function mountEditor(root, { map, name, status, base, saveLabel = "Save",
     : `<span class="dot" style="background:${TEAM_HEX[team]}"></span>`;
   const toolInner = (id, team) =>
     id === "infantry" || id === "tank" ? `<img alt="" src="${sprite(team, id)}">${usesDots(engine.teams) ? `<span class="unit-key" aria-hidden="true">${TOOLS[id].key}</span>` : ""}`
-    : id === "city" ? `<span class="city-dot" style="width:14px;height:14px"></span>` : svg(id);
+    : id === "city" ? `<span class="city-dot" style="width:14px;height:14px"></span>`
+    : id === "recolor" ? `<span style="display:contents;--team:${TEAM_HEX[team]}">${svg(id)}</span>` : svg(id);
   const ui = { tool: "brush", cursor: null, size: 12, shape: "round", figure: "rect", figureStyle: "fill", curveStyle: "line", strength: 2, symmetry: "off", team: 0, front: TERRAIN[1][1], back: TERRAIN[0][1], selection: 0, status, saving: false, savedVersion: 0, error: "", running: null };
 
   root.innerHTML = `
@@ -131,7 +135,10 @@ export function mountEditor(root, { map, name, status, base, saveLabel = "Save",
     canvas: screen.querySelector("canvas.sim"), base, map,
     hooks: {
       change: () => { renderTeams(); renderBadge(); },
-      cursor: (c) => { ui.cursor = c; renderStatus(); },
+      cursor: (c) => {
+        ui.cursor = c;
+        if (!ui.statusFrame) ui.statusFrame = requestAnimationFrame(() => { ui.statusFrame = 0; renderStatus(); });
+      },
       colors: (m) => { ui.front = m.front; ui.back = m.back; renderAll(); },
       selection: (m) => { ui.selection = m.selection.length; renderOptions(); },
     },
@@ -152,7 +159,7 @@ export function mountEditor(root, { map, name, status, base, saveLabel = "Save",
   resize();
 
   const dirty = () => engine.version !== ui.savedVersion;
-  const sizeControl = () => `<span class="row"><span class="label">Size</span><input class="range" type="range" min="1" max="60" value="${ui.size}" data-size style="width:96px" aria-label="Brush size"><span class="mono" data-size-label style="width:34px">${ui.size} px</span></span>`;
+  const sizeControl = () => `<span class="row"><span class="label">Size</span><input class="range" type="range" min="1" max="60" value="${ui.size}" data-size style="width:96px" aria-label="Brush size" title="Shift + wheel to resize"><span class="mono" data-size-label style="width:34px">${ui.size} px</span></span>`;
   const shapeControl = () => `<span class="row"><span class="label">Tip</span><span class="seg">${["round", "square"].map((s) => `<button type="button" class="${ui.shape === s ? "on" : ""}" data-shape="${s}">${s === "round" ? "Round" : "Square"}</button>`).join("")}</span></span>`;
   const symmetryControl = (label = "Symmetry") => {
     const current = SYMMETRY.find(([id]) => id === ui.symmetry);
@@ -188,6 +195,7 @@ export function mountEditor(root, { map, name, status, base, saveLabel = "Save",
     if (tool === "smooth") parts.push(sizeControl(), strengthControl(), `<button class="btn" type="button" data-action="smooth-all" title="Smooth every edge on the map once, at this strength">${svg("smooth")}Smooth whole map</button>`);
     if (SYMMETRIC.includes(tool)) parts.push(symmetryControl());
     if (PAINT.includes(tool)) parts.push(swatches());
+    if (tool === "recolor") parts.push(sizeControl(), teamChips(), mirrorNote());
     if (tool === "infantry" || tool === "tank") parts.push(teamChips(), mirrorNote(), engine.layers.duo && engine.teams === 2 ? `<span class="hint">2v2: units go to players in pairs (1, 1, 2, 2, ...), infantry first, then tanks. New infantry joins the end, so placed units keep their player.</span>` : "");
     if (tool === "move") parts.push(selectionActions(), symmetryControl("Mirror across"));
     if (["hand", "picker", "bridge", "city", "lasso", "bucket", "line", "curve", "shape"].includes(tool)) parts.push(`<span class="hint">${TOOLS[tool].hint}</span>`);
@@ -259,6 +267,18 @@ export function mountEditor(root, { map, name, status, base, saveLabel = "Save",
     Object.assign(ui, changes);
     engine.set(Object.fromEntries(Object.entries(changes).filter(([k]) => ["tool", "size", "shape", "figure", "figureStyle", "curveStyle", "strength", "symmetry", "team", "front", "back"].includes(k))));
   }
+  // Capture before the battlefield zoom handler. Shift may move the wheel delta to X.
+  screen.addEventListener("wheel", (event) => {
+    if (!event.shiftKey || ui.running || !screen.querySelector("[data-size]")) return;
+    const delta = event.deltaY || event.deltaX;
+    if (!delta) return;
+    event.preventDefault();
+    event.stopPropagation();
+    apply({ size: Math.max(1, Math.min(60, ui.size - Math.sign(delta) * 2)) });
+    q("[data-size]").forEach((slider) => (slider.value = ui.size));
+    q("[data-size-label]").forEach((label) => (label.textContent = `${ui.size} px`));
+  }, { capture: true, passive: false });
+
   function setTool(tool) { ui.notice = ""; apply({ tool }); renderAll(); }
   function setTeam(team) {
     apply({ team });
@@ -519,10 +539,11 @@ export function mountEditor(root, { map, name, status, base, saveLabel = "Save",
     if (k === "x") return engine.swapColors();
     if (k === "d") return engine.resetColors();
     if (k === "[" || k === "]") { apply({ size: Math.max(1, Math.min(60, ui.size + (k === "]" ? 2 : -2))) }); showSize(); return renderOptions(); }
-    if (/^[1-8]$/.test(k)) {
-      const n = Number(k) - 1;
-      if (ui.tool === "infantry" || ui.tool === "tank" || ui.tool === "move") { if (n < engine.teams) setTeam(n); }
-      else { apply({ front: TERRAIN[n][1] }); renderAll(); }
+    // Number keys pick a team in the unit tools (0 is the tenth) and a terrain colour in the others.
+    if (/^[0-9]$/.test(k)) {
+      const n = (Number(k) + 9) % 10;
+      if (ui.tool === "infantry" || ui.tool === "tank" || ui.tool === "recolor" || ui.tool === "move") { if (n < engine.teams) setTeam(n); }
+      else if (n < TERRAIN.length) { apply({ front: TERRAIN[n][1] }); renderAll(); }
       return;
     }
     const tool = Object.entries(TOOLS).find(([, t]) => t.key.toLowerCase() === k)?.[0];
@@ -541,6 +562,7 @@ export function mountEditor(root, { map, name, status, base, saveLabel = "Save",
     stop,
     destroy() {
       stop();
+      cancelAnimationFrame(ui.statusFrame);
       fit.disconnect();
       removeEventListener("keydown", keydown);
       removeEventListener("pointermove", onPointer, true);

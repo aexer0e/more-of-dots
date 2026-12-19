@@ -23,10 +23,19 @@ export function onMapCodesChanged(listener) {
   return () => { listeners.delete(listener); };
 }
 
-export function mapCodeLabel(key, fallback) {
+export function mapCodeLabel(key, fallback, registry = codes) {
   if (!key?.startsWith("custom:") || key.length !== 71) return fallback;
   const hash = mapGroup(key).slice(7);
-  return Object.hasOwn(codes, hash) ? codes[hash] : fallback;
+  return Object.hasOwn(registry, hash) ? registry[hash] : fallback;
+}
+
+// Server-side previews have no browser cache or periodic refresh timer.
+export async function fetchMapCodes() {
+  const response = await fetch(mapHub + "/v1/map-codes", { signal: AbortSignal.timeout(3000) });
+  if (!response.ok) throw Error("Map registry unavailable");
+  const { codes } = await response.json();
+  if (!valid(codes)) throw Error("Invalid map registry");
+  return codes;
 }
 
 export function codeKeys(query) {

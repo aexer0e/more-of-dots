@@ -5,8 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { recording, renderMatch } from '../../scripts/render-match.mjs';
-import { draftTroops, historySamples, validTeamTroops } from '../../src/shared/draft-replay.js';
-import { CARD_VERSION, mapName } from '../../src/shared/preview-card.js';
+import { draftTroops, historySamples, validTeamTroops, cardSamples } from '../../src/shared/draft-replay.js';
+import { fetchMapCodes } from '../../src/shared/map-codes.js';
+import { CARD_VERSION } from '../../src/shared/preview-card.js';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const cache = path.join(root, 'build', 'preview-v' + CARD_VERSION);
@@ -49,6 +50,7 @@ function simulate(file, bytes) {
   }
 }
 
+const codes = publish ? undefined : await fetchMapCodes();
 const games = await (await get(drafts)).json();
 const rows = [];
 for (let offset = 0; ;) {
@@ -85,21 +87,23 @@ async function work() {
     if (!draft && !/^[0-9a-f]{16}$/.test(id)) throw Error('Unexpected ID');
     const file = path.join(cache, id + '.jpg');
     const history = path.join(cache, id + '.troops.json');
+    const totals = path.join(cache, id + '.totals.json');
     try {
       if (publish) {
         if (!fs.existsSync(file + '.sent')) {
           const bytes = fs.readFileSync(file);
           if (bytes.length > 512 * 1024 || bytes.readUInt16BE() !== 0xffd8) throw Error('Invalid card');
           const lines = draft && JSON.parse(fs.readFileSync(history));
-          if (draft && !validTeamTroops(lines)) throw Error('Missing draft history');
+          const full = draft && JSON.parse(fs.readFileSync(totals));
+          if (draft && (!validTeamTroops(lines) || !validTeamTroops(full, cardSamples))) throw Error('Missing draft history');
           const update = draft
-            ? proxy.env.DB.prepare('UPDATE draft_games SET card=?, team_troops=? WHERE id=?').bind(bytes, JSON.stringify(lines), id)
-            : proxy.env.DB.prepare('UPDATE replays SET card=? WHERE id=?').bind(bytes, id);
+            ? proxy.env.DB.prepare('UPDATE draft_games SET card=?, card_version=?, render_after=0, team_troops=?, card_troops=? WHERE id=?').bind(bytes, CARD_VERSION, JSON.stringify(lines), JSON.stringify(full), id)
+            : proxy.env.DB.prepare('UPDATE replays SET card=?, card_version=?, render_after=0 WHERE id=?').bind(bytes, CARD_VERSION, id);
           const result = await update.run();
           if (result.meta.changes !== 1) throw Error('Row unavailable');
           fs.writeFileSync(file + '.sent', '');
         }
-      } else if (!fs.existsSync(file) || (draft && !fs.existsSync(history))) {
+      } else if (!fs.existsSync(file) || (draft && (!fs.existsSync(history) || !fs.existsSync(totals)))) {
         const bytes = Buffer.from(await (await get(draft ? drafts + '/' + id + '.rep' : api + '/' + id)).arrayBuffer());
         const layout = recording(bytes);
         const troops = row.troops?.length ? row.troops : simulate(file + '.rep', bytes);
@@ -107,12 +111,16 @@ async function work() {
           players: row.players,
           frames: row.frames,
           troops,
-          ...(draft ? { draft: row.players, label: mapName(row.label) } : {}),
+          version: row.version,
+          codes,
+          mapKey: draft ? row.map : row.mapKey,
+          ...(draft ? { draft: row.players, label: row.label } : {}),
         });
         if (draft) {
           const lines = draftTroops(row.players, troops, historySamples);
           if (!validTeamTroops(lines)) throw Error('Missing draft history');
           fs.writeFileSync(history, JSON.stringify(lines));
+          fs.writeFileSync(totals, JSON.stringify(draftTroops(row.players, troops, cardSamples)));
         }
         fs.writeFileSync(file, canvas.toBuffer('image/jpeg', 87));
       }

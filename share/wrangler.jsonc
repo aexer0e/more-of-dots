@@ -4,6 +4,7 @@
   "main": "src/index.js",
   "compatibility_date": "2026-10-01",
   "workers_dev": true,
+  "browser": { "binding": "BROWSER" },
   // The site's pages, so each link gets its own preview (src/site.js).
   "routes": [{ "pattern": "aexer0e.dev/wod-replay-player*", "zone_name": "aexer0e.dev" }],
   "d1_databases": [

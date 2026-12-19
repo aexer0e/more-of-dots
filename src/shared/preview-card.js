@@ -2,23 +2,45 @@
 import { draftTroops } from './draft-replay.js';
 import { matchType } from '../../share/src/replay.js';
 import { isNationsGame } from './nations.js';
+import { mapCodeLabel } from './map-codes.js';
 
-export const CARD_VERSION = 6;
+export const CARD_VERSION = 7;
 
 export function clock(frames) {
   const seconds = Math.floor(frames / 30);
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
 }
 
+// Older recordings store only a number. The game's numbered table prefers
+// Zolamare for shared IDs. An explicit asset folder always takes precedence.
+function numberedFamily(n) {
+  if ((n >= 33 && n <= 45) || (n >= 51 && n <= 56) || (n >= 106 && n <= 108) || (n >= 206 && n <= 214)) return 'Zolamare';
+  if (n <= 32 || (n >= 46 && n <= 50) || (n >= 100 && n <= 105) || (n >= 200 && n <= 205)) return 'Fahero';
+  if ((n >= 300 && n <= 309) || [400, 500, 600, 700, 800].includes(n)) return 'FFA';
+  return '';
+}
+
 export function mapName(ref) {
-  if (!ref) return 'Custom map';
-  return String(ref)
-    .replaceAll('\\', '/')
-    .split('/')
-    .pop()
-    .replace(/\.png$/i, '')
-    .replace(/^(?:map)?(\d+)$/i, 'Map $1')
-    .replaceAll('_', ' ');
+  const path = String(ref ?? '').trim().replace(/^vanilla:/, '').replaceAll('\\', '/');
+  const name = path.split('/').pop().replace(/\.png$/i, '');
+  if (!name || name.startsWith('#') || /^[a-f0-9]{64}$/i.test(name)) return 'Custom map';
+  const family = /(?:^|\/)(fahero|zolamare|eronion|custom)_maps\//i.exec(path)?.[1].toLowerCase();
+  const number = /^(?:map\s*)?(\d+)$/i.exec(name)?.[1];
+  if (number) {
+    const title = family === 'custom' ? 'FFA' : family ? family[0].toUpperCase() + family.slice(1) : numberedFamily(Number(number));
+    return title ? title + ' ' + number : number;
+  }
+  return name.replaceAll('_', ' ').replace(/\b[a-z]/g, letter => letter.toUpperCase());
+}
+
+export function previewMap({ mapKey, label, ref, codes, nations }) {
+  if (nations || mapKey?.startsWith('nations:')) return '';
+  if (mapKey?.startsWith('custom:')) {
+    const fallback = /^\d{1,10}$/.test(label) ? String(label) : 'Custom map';
+    return mapCodeLabel(mapKey, fallback, codes);
+  }
+  if (label && !/^(?:#|map\s*\d+$)|[\\/]|\.png$/i.test(label)) return String(label);
+  return mapName(mapKey?.startsWith('vanilla:') ? mapKey : ref ?? label);
 }
 
 export function draftTeams(players) {
@@ -27,7 +49,7 @@ export function draftTeams(players) {
 
 // Ordinary co-op teammates control a single side. In drafts each player has a
 // separate starting colour, so group by team only after looking up each side.
-export function matchFacts({ players, frames, version, troops, draft, label, mode, series }, layout) {
+export function matchFacts({ players, frames, version, troops, draft, label, mode, series, mapKey, codes, teamTroops }, layout) {
   const map = layout?.map;
   const sides = players.length ? players : ['Unknown', 'Unknown'];
   const groups = draft ? draftTeams(draft) : sides.map((name, side) => name.split(' & ').map((name) => ({ name, side })));
@@ -41,12 +63,14 @@ export function matchFacts({ players, frames, version, troops, draft, label, mod
     return positions.reduce((a, b) => a + b, 0) / group.length;
   };
   const redLeft = groups.length === 2 && centre(groups[1]) < centre(groups[0]);
+  const nations = !draft && (isNationsGame(layout?.mode, map) || mapKey?.startsWith('nations:') || mode === 'Nations');
+  const location = previewMap({ mapKey, label, ref: layout?.ref ?? map?.path, codes, nations });
   const format = draft
     ? groups.map((g) => g.length).join('v')
-    : isNationsGame(layout?.mode, map)
+    : nations
       ? 'Nations'
       : matchType(layout?.mode, groups.length, Math.max(...groups.map((g) => g.length))).replace(/^(\d+P)$/, '$1 FFA');
-  const lines = draft ? draftTroops(draft, troops) : troops;
+  const lines = draft ? teamTroops ?? draftTroops(draft, troops) : troops;
   return {
     groups,
     people,
@@ -54,7 +78,8 @@ export function matchFacts({ players, frames, version, troops, draft, label, mod
     redLeft,
     lines,
     charts: series ? seriesCharts(series, sides, frames) : [{ start: 0, end: 1, lines }],
-    labels: [clock(frames), mode || format, label || mapName(layout?.ref ?? map?.path), version && 'v' + version].filter(Boolean),
+    labels: [clock(frames), mode || format, location].filter(Boolean),
+    version: version ? 'v' + version : '',
   };
 }
 
@@ -141,11 +166,13 @@ function teamShadows(p, redLeft) {
 export function drawMatch(c, image, facts) {
   const p = painter(c, image);
   const { map, rect, text, width } = p;
-  const { groups, people, ffa, redLeft, charts, labels } = facts;
+  const { groups, people, ffa, redLeft, charts, labels, version } = facts;
   const classic = groups.length === 2 && people.length === 2;
   const inset = 40,
     white = '#eef4f0';
   const palette = ['#8cc0ee', '#ff9694', '#d3a6f2', '#f7b47e', '#8ed9a7', '#80d6e8', '#efbbd3', '#e4db89', '#e0ae90', '#d7dfe9'];
+  const versionWidth = version ? Math.min(320, Math.ceil(width(version, 32, 500)) + 32) : 0;
+  const nameWidth = 1200 - inset * 2 - (versionWidth ? versionWidth + 24 : 0);
   function header() {
     let x = inset;
     const widths = labels.map((s) => Math.ceil(width(s, 36, 500)) + 36);
@@ -156,6 +183,11 @@ export function drawMatch(c, image, facts) {
       text(s, x + w / 2, 61.5, 36 * scale, white, w - 20, 'center', 500);
       x += w + 12;
     });
+    if (version) {
+      const x = 1200 - inset - versionWidth;
+      rect(x, 546, versionWidth, 52, '#10171db5', 12);
+      text(version, x + versionWidth / 2, 572, 32, white, versionWidth - 20, 'center', 500);
+    }
   }
 
   function name(s, x, y, size, color, max, align = 'left') {
@@ -221,8 +253,8 @@ export function drawMatch(c, image, facts) {
       rows = Array.from({ length: n }, (_, j) => people.slice(Math.ceil((j * count) / n), Math.ceil(((j + 1) * count) / n)));
       size = Math.min(
         56,
-        ...rows.map((row) => {
-          const available = 1200 - inset * 2 - gap * (row.length - 1);
+        ...rows.map((row, j) => {
+          const available = (j === n - 1 ? nameWidth : 1200 - inset * 2) - gap * (row.length - 1);
           const total = row.reduce((a, q) => a + width(q.name, 56), 0);
           return Math.floor((56 * available) / total);
         }),
@@ -236,6 +268,7 @@ export function drawMatch(c, image, facts) {
       const spans = row.map((q) => width(q.name, size));
       const used = spans.reduce((a, b) => a + b, 0) + gap * (row.length - 1);
       let x = 600 - used / 2;
+      if (j === n - 1) x = Math.min(x, inset + nameWidth - used);
       const y = bottom - (n - j - 1) * spacing;
       row.forEach((q, k) => {
         name(q.name, x, y, size, palette[q.side], spans[k] + 1);
@@ -261,7 +294,7 @@ export function drawMatch(c, image, facts) {
     // Share the available width in proportion to the two handles, including
     // when a short handle faces a very long one.
     const gap = 88,
-      available = 1108 - gap;
+      available = nameWidth - 12 - gap;
     const widths = names.map((n) => width(n, 90));
     const scale = Math.min(1, available / (widths[0] + widths[1]));
     const size = 90 * scale;

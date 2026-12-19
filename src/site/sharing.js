@@ -1,3 +1,4 @@
+import { officialMap } from "../shared/official-map.js";
 import { mapCodeLabel, mapGroup, mapVariants } from "../shared/map-codes.js";
 // Sharing and downloading the replays kept in this browser, for the site's pages
 // and the play page. A replay is uploaded the first time it is shared; its link
@@ -73,7 +74,7 @@ export async function addCard(id) {
   if (!token || record.shared.card === CARD_VERSION) return;
   try {
     const picture = record.thumb ?? mapPicture(record.mapRef, await publishedMaps());
-    await uploadCard(id, token, await drawCard({ players: record.players, frames: record.frames, version: record.version, picture, replay: record.blob, troops: await replayTroops(record) }, base));
+    await uploadCard(id, token, await drawCard({ players: record.players, frames: record.frames, version: record.version, mapKey: record.mapKey, picture, replay: record.blob, troops: await replayTroops(record) }, base));
     const current = await getReplay(id);
     if (current?.shared) await saveReplay({ ...current, shared: { ...current.shared, card: CARD_VERSION } });
   } catch {
@@ -147,14 +148,6 @@ export const publishedMaps = () =>
 export function mapPicture(ref, maps) {
   const found = officialMap(ref, maps);
   return found ? `${base}maps/${found}` : null;
-}
-function officialMap(ref, maps) {
-  if (!ref) return null;
-  const name = String(ref).replaceAll("\\", "/").toLowerCase();
-  const candidates = /^\d+$/.test(name)
-    ? ["zolamare", "fahero", "eronion", "custom"].map((set) => `assets/${set}_maps/map${name}.png`).concat(`map${name}.png`)
-    : [name, name.split("/").pop(), `assets/geo_maps/${name.replace(/\.png$/, "")}.png`];
-  return candidates.find((candidate) => maps.has(candidate)) ?? null;
 }
 // Maps are told apart as More of Dots tells them apart: an official map by its image,
 // whichever way a replay names it, and a custom map by the SHA-256 of its image. A

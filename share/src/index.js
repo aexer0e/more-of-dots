@@ -135,7 +135,9 @@ async function addCard(request, env, id) {
   const bytes = new Uint8Array(await request.arrayBuffer());
   if (bytes.length > MAX_CARD) return failure(request, 413, "This picture is too large.");
   if (bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) return failure(request, 400, "The picture must be a JPEG.");
-  const { meta } = await env.DB.prepare("UPDATE replays SET card = ? WHERE id = ? AND owner = ?").bind(bytes, id, owner).run();
+  // Older apps upload their own JPEG after sharing. It can fill an empty
+  // fallback slot, but must never replace a server-rendered image.
+  const { meta } = await env.DB.prepare("UPDATE replays SET card = COALESCE(card, ?) WHERE id = ? AND owner = ?").bind(bytes, id, owner).run();
   return meta.changes ? respond(request, null, 204) : failure(request, 404, "This replay is no longer shared.");
 }
 
@@ -152,7 +154,11 @@ async function addTroops(request, env, id) {
     troops = null;
   }
   if (!troops) return failure(request, 400, "Send each side's troops as lists of whole numbers.");
-  const { meta } = await env.DB.prepare("UPDATE replays SET troops = ? WHERE id = ? AND owner = ?").bind(troops, id, owner).run();
+  // A crawler may have requested the image before the owner's chart arrived.
+  const { meta } = await env.DB.prepare(
+    "UPDATE replays SET troops=?1, card_version=CASE WHEN troops IS ?1 THEN card_version ELSE 0 END, " +
+    "render_after=CASE WHEN troops IS ?1 THEN render_after ELSE 0 END WHERE id=?2 AND owner=?3"
+  ).bind(troops, id, owner).run();
   return meta.changes ? respond(request, null, 204) : failure(request, 404, "This replay is no longer shared.");
 }
 

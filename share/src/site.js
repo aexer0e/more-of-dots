@@ -2,7 +2,9 @@
 // apps read: the site's page from GitHub Pages with a <base> naming the site's
 // folder, its title, and Open Graph tags. The site build writes og/pages.json
 // for static pages. Shared replay and draft cards live beside their recordings.
-import { CARD_VERSION, clock, draftTeams, mapName } from "../../src/shared/preview-card.js";
+import { CARD_VERSION, clock, draftTeams, previewMap } from "../../src/shared/preview-card.js";
+import { fetchMapCodes } from "../../src/shared/map-codes.js";
+import { serveCard } from "./server-card.js";
 import { invitePng } from "./invite.js";
 import { describe } from "./listing.js";
 
@@ -29,8 +31,22 @@ function pageIndex(origin) {
 }
 
 const DRAFT = /^[0-9a-f-]{36}$/;
+// Keep the last good registry if the map service is temporarily unreachable.
+let codes = {}, refreshAt = 0;
+async function previewLocation(details) {
+  if (details.mapKey?.startsWith("custom:") && Date.now() >= refreshAt) {
+    try {
+      codes = await fetchMapCodes();
+      refreshAt = Date.now() + 300_000;
+    } catch {
+      refreshAt = Date.now() + 30_000;
+    }
+  }
+  return previewMap({ ...details, codes });
+}
+
 async function sharedPreview(env, id) {
-  let row = await env.DB.prepare("SELECT players, frames, version, mode, custom, map, card IS NOT NULL AS card FROM replays WHERE id = ?").bind(id).first();
+  let row = await env.DB.prepare("SELECT players, frames, version, mode, custom, map, map_key AS mapKey, card IS NOT NULL AS card FROM replays WHERE id = ?").bind(id).first();
   if (!row) return null;
   if (!row.players || !row.mode) {
     const { data } = await env.DB.prepare("SELECT data FROM replays WHERE id = ?").bind(id).first();
@@ -39,21 +55,23 @@ async function sharedPreview(env, id) {
   const names = JSON.parse(row.players);
   const ffa = names.length > 2;
   const mode = row.custom === 2 ? "Nations" : row.mode;
+  const location = await previewLocation({ mapKey: row.mapKey, ref: row.map, nations: mode === "Nations" });
   return {
     title: ffa ? names.length + "-player FFA" : names.join(" vs ") || "A shared replay",
-    description: [ffa ? names.join(", ") : mode, mapName(row.map), row.frames && clock(row.frames), row.version && "v"+row.version].filter(Boolean).join(" · "),
-    image: row.card ? "og/r/"+id+".jpg?v=" + CARD_VERSION : null,
+    description: [ffa ? names.join(", ") : mode, location, row.frames && clock(row.frames), row.version && "v"+row.version].filter(Boolean).join(" · "),
+    image: row.card || env.BROWSER ? "og/r/"+id+".jpg?v=" + CARD_VERSION : null,
   };
 }
 
 async function draftPreview(env, id, fallback) {
-  const game = await env.DB.prepare("SELECT players, label, frames, card IS NOT NULL AS card FROM draft_games WHERE id = ?").bind(id).first();
+  const game = await env.DB.prepare("SELECT players, map, label, frames, card IS NOT NULL AS card FROM draft_games WHERE id = ?").bind(id).first();
   if (!game) return null;
   const teams = draftTeams(JSON.parse(game.players));
+  const location = await previewLocation({ mapKey: game.map, label: game.label });
   return {
     title: teams.map(team => team[0].name).join(" vs ") + " · " + teams.map(t => t.length).join("v"),
-    description: mapName(game.label) + " · " + clock(game.frames),
-    image: game.card ? "og/draft/"+id+".jpg?v=" + CARD_VERSION : fallback,
+    description: [location, clock(game.frames)].filter(Boolean).join(" · "),
+    image: game.card || env.BROWSER ? "og/draft/"+id+".jpg?v=" + CARD_VERSION : fallback,
   };
 }
 
@@ -134,13 +152,25 @@ export async function site(request, env) {
       return fetch(url + "invite.png");
     }
   }
-  const card = /^og\/r\/([0-9a-f]{16})\.jpg$/.exec(path);
-  const draft = /^og\/draft\/([a-f0-9-]{36})\.jpg$/.exec(path);
+  const card = /^og\/r\/([0-9a-f]{16})\.(jpg|json)$/.exec(path);
+  const draft = /^og\/draft\/([a-f0-9-]{36})\.(jpg|json)$/.exec(path);
   if (card || draft) {
-    const row = await env.DB.prepare(draft ? "SELECT card FROM draft_games WHERE id = ? AND card IS NOT NULL" : "SELECT card FROM replays WHERE id = ? AND card IS NOT NULL").bind((draft || card)[1]).first();
-    return row
-      ? new Response(new Uint8Array(row.card), { headers: { "Content-Type": "image/jpeg", "Cache-Control": "public, max-age=86400" } })
-      : new Response("Not found", { status: 404 });
+    if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405 });
+    const [, id, format] = draft || card;
+    if (format === "jpg") return serveCard(env, id, !!draft);
+    // Only data already public on the match and replay pages, never owner
+    // credentials, binary recordings, or the result of the match.
+    const row = await env.DB.prepare(draft
+      ? "SELECT players, frames, map AS mapKey, label, COALESCE(card_troops,team_troops) AS totals FROM draft_games WHERE id=?"
+      : "SELECT players, frames, map_key AS mapKey, map AS ref, version, custom, troops FROM replays WHERE id=?"
+    ).bind(id).first();
+    if (!row) return new Response("Not found", { status: 404 });
+    const players = JSON.parse(row.players);
+    const label = await previewLocation({ ...row, nations: row.custom === 2 });
+    return Response.json({
+      players, label, mapKey: row.mapKey, frames: row.frames, version: row.version,
+      ...(draft ? { draft: players, teamTroops: JSON.parse(row.totals) } : { troops: JSON.parse(row.troops) }),
+    }, { headers: { "Cache-Control": "no-store" } });
   }
   const play = path === "play" || path === "play.html";
   if ((request.method !== "GET" && request.method !== "HEAD") || (!play && FILES.test(path))) return pass();

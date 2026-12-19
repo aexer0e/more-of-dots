@@ -31,9 +31,10 @@ export async function openingLayout(replay) {
   return { map, mode: raw.mode, ref: raw.map?.path ?? (typeof raw.map === "object" ? null : raw.map), version: raw.version };
 }
 
-export async function drawCard(details, base) {
+export async function cardCanvas(details, base, strict = false) {
   const { picture, replay, opening, sprites, draft } = details;
-  await loadFonts(base).catch(() => {});
+  if (strict) await loadFonts(base);
+  else await loadFonts(base).catch(() => {});
   const make = height => Object.assign(document.createElement("canvas"), { width: 1200, height });
   const canvas = make(630);
   const field = make(675);
@@ -44,6 +45,7 @@ export async function drawCard(details, base) {
   const surface = layout?.map?.map_surface;
   const src = surface ? "data:image/png;base64," + surface : picture;
   const map = src ? await loadImage(src).catch(() => null) : null;
+  if (strict && !map) throw Error("Missing preview terrain");
   if (map) {
     ctx.drawImage(map, 0, 0, 1200, 675);
     if (layout?.map) {
@@ -55,6 +57,11 @@ export async function drawCard(details, base) {
   }
   const facts = matchFacts({ ...details, version: details.version || layout?.version }, layout);
   drawMatch(canvas.getContext("2d"), field, facts);
+  return canvas;
+}
+
+export async function drawCard(details, base) {
+  const canvas = await cardCanvas(details, base);
   // The sharing service accepts JPEGs up to 512 KiB. Detailed terrain can
   // need a second pass, especially on large free-for-all maps.
   for (const quality of [0.87, 0.75, 0.58, 0.4]) {

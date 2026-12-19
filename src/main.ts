@@ -992,6 +992,7 @@ async function replayCardDetails(replay: ReplayBrowserItem, bytes?: Uint8Array):
     players: [...sides.values()].map((names) => names.join(" & ")),
     frames: replay.durationSeconds * 30,
     version: replay.version ?? null,
+    mapKey: replay.mapKey,
     picture,
     replay: bytes ?? await invoke<string>("read_replay_file", { filePath: replay.filePath }).then(base64ToBytes),
     troops: await replayTroopSides(replay),

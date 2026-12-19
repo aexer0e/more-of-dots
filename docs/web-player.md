@@ -80,7 +80,11 @@ Chat apps such as Discord show a preview of a link from tags in the page's HTML,
 
 The build writes the static images and route metadata in `og/pages.json` with `scripts/og-cards.mjs`. The Worker reads this index for page paths and tournament aliases, and serves `play.html` for multiplayer. Fragments such as `#/drafting` reach the server as the home page. Share the direct `drafting` path for a board preview.
 
-The desktop app, browser and build all use `src/shared/preview-card.js` with Inter (SIL Open Font License in `scripts/og/OFL.txt`). The browser and app upload a JPEG with each share. The draft form includes its JPEG with the recording. Draft cards shade starting territory with the same team colors as Past matches. Past matches stores up to 180 evenly spaced samples per team, including the first and last. Embeds use the full replay history. Apply the share migrations through 0013_draft_troops.sql before deploying the Worker. To regenerate older public previews, run `node share/scripts/preview-cards.mjs` with a release build of replay-sim, inspect the images in `build/preview-v6`, then use `--publish` to update the images and backfill the draft troop histories. Local review comments stay under `runtime/`.
+The desktop app, browser and build all use `src/shared/preview-card.js` with Inter (SIL Open Font License in `scripts/og/OFL.txt`). Apply the share migrations through `0014_server_cards.sql` before deploying the Worker. With the BROWSER binding enabled, the first image request for each design version captures the finished canvas on `render.html` using Cloudflare Browser Run. The Worker stores the JPEG in D1. The app and browser can still provide a fallback JPEG. Only the server or the maintenance script can mark an image current. Failed attempts keep the fallback and retry on demand after 30 seconds.
+
+For a new design, increment `CARD_VERSION`, publish the site, then deploy the Worker. Existing desktop versions can keep sharing the same links. No desktop release is required.
+
+ Draft cards shade starting territory with the same team colors as Past matches. Past matches stores up to 180 evenly spaced samples per team, including the first and last. Embeds use the full replay history. To regenerate older public previews, run `node share/scripts/preview-cards.mjs` with a release build of replay-sim, inspect the images in `build/preview-v7`, then use `--publish` to update the images and backfill the draft troop histories. Local review comments stay under `runtime/`.
 
 Chat apps keep a link's preview for a while, so a changed page can show its old preview in a link posted before.
 
@@ -94,7 +98,7 @@ The upload goes to the `wod-replays` Worker at https://wod-replays.moreofdots.wo
 |---|---|
 | `POST /replays` with the file as the body | `{ id, token }`. `token` is missing when the file was already shared. |
 | `GET /replays/<id>` | The file, or 404 when it is no longer shared |
-| `PUT /replays/<id>/card` with `Authorization: Bearer <token>` and a JPEG body | Adds the picture its link preview shows |
+| `PUT /replays/<id>/card` with `Authorization: Bearer <token>` and a JPEG body | Adds a fallback image if none exists |
 | `DELETE /replays/<id>` with `Authorization: Bearer <token>` | Stops sharing it |
 | `GET /fetch?url=<link>` | The replay at any link |
 

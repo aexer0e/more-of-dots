@@ -4,6 +4,7 @@ export type CardDetails = {
   frames: number;
   draft?: { side: number; team: number; captain: boolean; name: string }[];
   label?: string;
+  mapKey?: string | null;
   version?: string | null;
   /** The map picture, as a URL the page may draw from. */
   picture?: string | null;

@@ -1,6 +1,6 @@
 import { details, isReplay, replayText, fromBase64 } from "./replay.js";
 
-import { allowsDraw, DRAW, maxReplayBytes, replayNames, validTeamTroops } from "../../src/shared/draft-replay.js";
+import { allowsDraw, DRAW, maxReplayBytes, replayNames, validTeamTroops, cardSamples, historySamples } from "../../src/shared/draft-replay.js";
 
 // Both methods submit actual bytes. Never trust a filename, URL or client flag.
 async function validReplay(file, roster) {
@@ -111,16 +111,18 @@ async function results(request, env, db, live) {
       const card = jpeg?.[0] === 0xff && jpeg[1] === 0xd8 && jpeg[2] === 0xff ? jpeg.buffer : null;
       // The two team histories are optional, like the JPEG. Keep the index
       // bounded and allow older clients to keep submitting recordings.
-      let troops = null;
-      const series = form.get("troops");
-      if (typeof series === "string" && series.length <= 4096) {
-        try {
-          const lines = JSON.parse(series);
-          if (validTeamTroops(lines)) troops = JSON.stringify(lines);
-        } catch { /* Save the verified match even without a usable chart. */ }
+      function history(name, limit) {
+        const series = form.get(name);
+        if (typeof series === "string" && series.length <= 20 * limit + 32) {
+          try {
+            const lines = JSON.parse(series);
+            if (validTeamTroops(lines, limit)) return JSON.stringify(lines);
+          } catch { /* A bad chart must not discard a verified recording. */ }
+        }
+        return null;
       }
-      const writes = [db.prepare("INSERT INTO draft_games(id,saved,map,label,winner,players,frames,size,card,team_troops) VALUES(?,?,?,?,?,?,?,?,?,?)")
-        .bind(id,...fields,frames,bytes.length,card,troops)];
+      const writes = [db.prepare("INSERT INTO draft_games(id,saved,map,label,winner,players,frames,size,card,team_troops,card_troops) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(id,...fields,frames,bytes.length,card,history("troops", historySamples),history("cardTroops", cardSamples))];
       for (let i=0; i<bytes.length; i+=chunk) {
         writes.push(db.prepare("INSERT INTO draft_replay_parts(game_id,part,data) VALUES(?,?,?)")
           .bind(id,i/chunk,bytes.slice(i,i+chunk).buffer));

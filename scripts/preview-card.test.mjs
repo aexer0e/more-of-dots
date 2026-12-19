@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { matchFacts, mapName } from '../src/shared/preview-card.js';
+import deployments from '../engine/maps/deployments.json' with { type: 'json' };
+import { matchFacts, mapName, previewMap } from '../src/shared/preview-card.js';
 
 test('Duel starts with time, follows the starting sides and leaves results out', () => {
   const layout = { mode: 'blitz', ref: 'assets/maps/map38.png', map: { infantry: [[[200, 0]], [[100, 0]]] } };
@@ -17,14 +18,15 @@ test('Duel starts with time, follows the starting sides and leaves results out',
     },
     layout,
   );
-  assert.deepEqual(facts.labels, ['6:26', 'Blitz', 'Map 38', 'v1.5.2']);
+  assert.deepEqual(facts.labels, ['6:26', 'Blitz', 'Zolamare 38']);
+  assert.equal(facts.version, 'v1.5.2');
   assert.equal(facts.redLeft, true);
   assert.deepEqual(facts.lines, [
     [4, 3, 0, 0, 0, 0, 0, 0],
     [1, 2, 3, 5, 6, 6, 9, 10],
   ]);
   assert.equal('winner' in facts, false);
-  assert.equal(mapName('52'), 'Map 52');
+  assert.equal(mapName('52'), 'Zolamare 52');
   assert.equal(mapName(null), 'Custom map');
 });
 
@@ -107,4 +109,33 @@ test('Series split the timeline by duration and preserve colours after side swap
       ],
     },
   ]);
+});
+
+test('official labels match the game catalog and respect explicit families', () => {
+  for (const [id, modes] of Object.entries(deployments)) {
+    const file = Object.values(modes)[0].path;
+    assert.equal(mapName(id), mapName(file), file);
+  }
+  assert.equal(mapName('assets/fahero_maps/map38.png'), 'Fahero 38');
+  assert.equal(mapName('55'), 'Zolamare 55');
+  assert.equal(mapName(0), 'Fahero 0');
+  assert.equal(mapName('600'), 'FFA 600');
+  assert.equal(mapName('assets/eronion_maps/azure_rivers.png'), 'Azure Rivers');
+  assert.equal(previewMap({ label: '5 City' }), '5 City');
+});
+
+test('Nations omits the map placeholder and separates the version from the header', () => {
+  const facts = matchFacts({ players: ['A','B'], frames: 90, version: '1.5.2' }, {mode:'world'});
+  assert.deepEqual(facts.labels, ['0:03','Nations']);
+  assert.equal(facts.version, 'v1.5.2');
+  assert.equal(previewMap({ mapKey: 'nations:S6' }), '');
+});
+
+test('draft codes resolve verified aliases and never expose a hash', () => {
+  const mapKey = 'custom:db68f0f57b3439b72d2858833ae1437693b1150e4ebcdf2b7daced3b1b469151';
+  const codes = { d4840cd42ec531a31b77939e4f10f9b6b474bf03e68f03e376ec72c7222dee7c: '6451' };
+  assert.equal(previewMap({ mapKey, codes, label: '#db68f0f57b' }), '6451');
+  assert.equal(previewMap({ mapKey, codes: {}, label: '#db68f0f57b' }), 'Custom map');
+  assert.equal(previewMap({ mapKey, codes: {}, label: '0052' }), '0052');
+  assert.equal(previewMap({ mapKey, codes }), '6451');
 });

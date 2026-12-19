@@ -33,8 +33,10 @@ export function draftTroops(players, strength, limit = Infinity) {
 
 export const historySamples = 180;
 
-export function validTeamTroops(lines) {
+export const cardSamples = 14400;
+
+export function validTeamTroops(lines, limit = historySamples) {
   return Array.isArray(lines) && lines.length === 2 &&
-    lines.every(row => Array.isArray(row) && row.length >= 2 && row.length <= historySamples &&
+    lines.every(row => Array.isArray(row) && row.length >= 2 && row.length <= limit &&
       row.length === lines[0].length && row.every(n => Number.isSafeInteger(n) && n >= 0 && n <= 10000000));
 }

@@ -5,17 +5,16 @@ import { canRecord, standings } from "./stats.js";
 import { endpoint } from "./preview.js";
 import { pastGames, remember, releaseMaps, modal, prepare, attachment, thumbnail } from "./matches.js";
 import { fetchShared, thumbLink } from "../share.js";
-import { allowsDraw, DRAW, maxReplayBytes, draftTroops, historySamples } from "../../shared/draft-replay.js";
+import { allowsDraw, DRAW, maxReplayBytes, draftTroops, historySamples, cardSamples } from "../../shared/draft-replay.js";
 import { drawCard } from "../card.js";
 import { identityPicture, publishedMaps, queuedTroops } from "../sharing.js";
-import { mapName } from "../../shared/preview-card.js";
 
 async function draftCard(record, game, troops) {
   const base = new URL(import.meta.env.BASE_URL, document.baseURI).href;
   const picture = record.thumb ?? identityPicture(record.map, await publishedMaps());
   return drawCard({
     replay: record.blob, picture, players: record.names, frames: record.frames,
-    draft: game.players, label: mapName(game.label), troops
+    draft: game.players, mapKey: game.map, label: game.label, troops
   }, base);
 }
 
@@ -322,7 +321,10 @@ export function journal(render) {
         status.textContent = "Preparing match preview…";
         const troops = await queuedTroops(selected);
         const history = draftTroops(game.players, troops, historySamples);
-        if (history) body.append("troops", JSON.stringify(history));
+        if (history) {
+          body.append("troops", JSON.stringify(history));
+          body.append("cardTroops", JSON.stringify(draftTroops(game.players, troops, cardSamples)));
+        }
         const card = await draftCard(selected, game, troops).catch(() => null);
         if (card) body.append("card", card, "preview.jpg");
         status.textContent = "Saving…";

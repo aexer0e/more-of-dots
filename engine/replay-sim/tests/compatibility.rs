@@ -258,6 +258,41 @@ fn every_official_map_plays_in_every_match_format() {
 }
 
 #[test]
+fn named_geo_maps_resolve_their_own_layouts_and_large_terrain() {
+    let mut root = fixture();
+    root["version"] = json!("1.5.2");
+    root["map"] = json!("baltic_sea");
+    let replay = read(&root);
+    assert_eq!(replay.side_count(), 6);
+    assert_eq!((replay.map.width, replay.map.height), (3840, 2160));
+    assert_eq!(replay.map.cities.len(), 53);
+    assert!(deployments::geo_layout("../baltic_sea").is_none());
+    assert_eq!(deployments::geo_layout("baltic_sea"), deployments::geo_layout("assets/geo_maps/baltic_sea.png"));
+}
+
+#[test]
+fn blitz_keeps_recorded_unit_ids_and_uses_current_supply_rules() {
+    let mut root = fixture();
+    root["version"] = json!("1.5.2");
+    root["mode"] = json!("blitz");
+    // Zolamare 38 uses a different world size from the bare map38.png.
+    root["map"]["path"] = json!("assets/zolamare_maps/map38.png");
+    root["map"]["infantry"] = json!([[[300, 400], [100, 450]], [[1500, 450]]]);
+    root["map"]["tanks"] = json!([[[310, 420]], []]);
+    root["15"] = json!({"2": [[310, 420], [400, 420]]});
+    let replay = read(&root);
+    assert_eq!(replay.mode, "blitz");
+    assert_eq!((replay.map.width, replay.map.height), (1600, 900));
+    assert_eq!(replay.units[0].position.x, 300.0);
+    assert_eq!(replay.units[1].position.x, 100.0);
+    assert!(replay.cell_groups() && !replay.approximate_rules());
+    assert_eq!(replay.units.len(), 4);
+    assert_eq!(replay.units[2].kind, UnitType::Tank);
+    assert_eq!(replay.orders[&15][0].unit_id, 2);
+    assert!(deployments::try_resolve(&json!(6), Some("blitz"), &[]).is_none());
+}
+
+#[test]
 fn ten_player_free_for_alls_play_on_the_large_field_by_the_current_rules() {
     let mut root = fixture();
     root["map"] = json!(800);

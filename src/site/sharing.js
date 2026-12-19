@@ -148,7 +148,7 @@ function officialMap(ref, maps) {
   const name = String(ref).replaceAll("\\", "/").toLowerCase();
   const candidates = /^\d+$/.test(name)
     ? ["zolamare", "fahero", "eronion", "custom"].map((set) => `assets/${set}_maps/map${name}.png`).concat(`map${name}.png`)
-    : [name, name.split("/").pop()];
+    : [name, name.split("/").pop(), `assets/geo_maps/${name.replace(/\.png$/, "")}.png`];
   return candidates.find((candidate) => maps.has(candidate)) ?? null;
 }
 // Maps are told apart as More of Dots tells them apart: an official map by its image,
@@ -172,6 +172,8 @@ export function mapKeys(id, maps) {
   if (!id?.startsWith("vanilla:")) return id ? [id] : [];
   const file = id.slice(8);
   const keys = new Set([id, `vanilla:${file.split("/").pop()}`]);
+  const geo = /^assets\/geo_maps\/(\w+)\.png$/.exec(file);
+  if (geo) keys.add(`vanilla:${geo[1]}`);
   const number = /map(\d+)\.png$/.exec(file)?.[1];
   if (number && officialMap(number, maps) === file) keys.add(`vanilla:${number}`);
   return [...keys];
@@ -182,6 +184,8 @@ export const identityPicture = (id, maps) => (id?.startsWith("vanilla:") ? mapPi
 /// An official map's name as More of Dots labels it, such as "Fahero 12".
 export function mapName(ref, maps) {
   const found = officialMap(ref, maps);
+  const geo = found && /^assets\/geo_maps\/(\w+)\.png$/.exec(found);
+  if (geo) return `Geo ${geo[1].replaceAll("_", " ").replace(/\b[a-z]/g, (c) => c.toUpperCase())}`;
   const match = found && /(?:(\w+?)_maps\/)?map(\d+)\.png$/.exec(found);
   if (!match) return null;
   if (match[1] === "custom") return `FFA ${match[2]}`;

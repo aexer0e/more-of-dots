@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 // These are the game's official asset folders, not a list of individual maps.
 // custom_maps holds the game's free-for-all maps (map300.png to map800.png) beside
 // other images, so only its numbered maps count as official.
-const MAP_FOLDERS: [&str; 4] = ["fahero_maps", "zolamare_maps", "eronion_maps", "custom_maps"];
+const MAP_FOLDERS: [&str; 5] = ["geo_maps", "fahero_maps", "zolamare_maps", "eronion_maps", "custom_maps"];
 /// Where a bare map number from an older replay is looked up, in order. Numbers
 /// 33, 37, 38 and 39 are in both Fahero and Zolamare, and the game's numbered map
 /// table gives them to Zolamare, so it is checked first. Every other number is in
@@ -81,6 +81,7 @@ impl InstalledMaps {
                 return NUMBERED_MAP_FOLDERS.iter().map(|folder| format!("assets/{folder}/map{id}.png"))
                     .find(|path| self.paths.contains_key(path)).or_else(|| Some(format!("legacy:{id}")));
             }
+            let id = replay_sim::deployments::geo_layout(id).and_then(|map| map["path"].as_str()).unwrap_or(id);
             let normalized = id.replace('\\', "/");
             self.paths.contains_key(&normalized).then_some(normalized)
         } else { None }
@@ -109,7 +110,11 @@ impl InstalledMaps {
                 let parts = id.split('/').collect::<Vec<_>>();
                 let family = family_label(parts.get(1)?)?;
                 let number = parts.last()?.trim_end_matches(".png").trim_start_matches("map");
-                format!("{family} {number}")
+                let name = number.split('_').map(|word| {
+                    let mut chars = word.chars();
+                    chars.next().map_or(String::new(), |first| format!("{}{}", first.to_ascii_uppercase(), chars.as_str()))
+                }).collect::<Vec<_>>().join(" ");
+                format!("{family} {name}")
             };
             return Some((format!("vanilla:{id}"), label));
         }
@@ -181,6 +186,18 @@ fn installed_hashes(paths: &HashMap<String, Vec<PathBuf>>) -> HashMap<String, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn geo_map_names_and_paths_match() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("assets/geo_maps");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("yellow_sea.png"), b"geo").unwrap();
+        let maps = InstalledMaps::read([root.path().to_path_buf()]);
+        for id in ["yellow_sea", "assets/geo_maps/yellow_sea.png"] {
+            assert_eq!(maps.identity(Some(id), None), Some(("vanilla:assets/geo_maps/yellow_sea.png".into(), "Geo Yellow Sea".into())));
+        }
+    }
 
     #[test]
     fn replay_identity_matches_paths_embedded_images_and_legacy_ids() {

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 // custom_maps holds the game's free-for-all maps (map300.png to map800.png) beside
 // other images, so only its numbered maps count as official.
-const mapFolders = ['fahero_maps', 'zolamare_maps', 'eronion_maps', 'custom_maps'];
+const mapFolders = ['geo_maps', 'fahero_maps', 'zolamare_maps', 'eronion_maps', 'custom_maps'];
 const officialFile = (folder, name) => folder !== 'custom_maps' || /^map\d+\.png$/i.test(name);
 const familyLabel = (family) => (family === 'custom' ? 'FFA' : `${family[0].toUpperCase()}${family.slice(1)}`);
 // Bare numbers from older replays: 33, 37, 38 and 39 are in both Fahero and
@@ -45,7 +45,8 @@ export async function readInstalledMaps(game) {
       }
       const id = String(raw.map?.path ?? raw.map ?? '').trim().replaceAll('\\', '/');
       if (/^\d+$/.test(id)) return numberedMapFolders.map(folder => `assets/${folder}/map${id}.png`).find(id => paths.has(id)) ?? `legacy:${id}`;
-      return paths.has(id) ? id : null;
+      const geo = `assets/geo_maps/${id.replace(/\.png$/, '').toLowerCase()}.png`;
+      return paths.has(id) ? id : paths.has(geo) ? geo : null;
   };
   return {
     async isVanilla(raw) { return (await vanillaId(raw)) !== null; },
@@ -55,7 +56,7 @@ export async function readInstalledMaps(game) {
         const parts = id.split('/');
         const family = parts[1]?.replace(/_maps$/, '');
         const label = id.startsWith('legacy:') ? `Map ${id.slice(7)}`
-          : `${familyLabel(family)} ${parts[2].replace(/^map|\.png$/g, '')}`;
+          : `${familyLabel(family)} ${parts[2].replace(/^map|\.png$/g, '').replaceAll('_', ' ').replace(/\b[a-z]/g, c => c.toUpperCase())}`;
         return { mapKey: `vanilla:${id}`, mapLabel: label };
       }
       const surface = raw.custom_map?.map_surface ?? raw.map?.map_surface;

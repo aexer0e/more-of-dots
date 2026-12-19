@@ -3,8 +3,8 @@ import { MAX_SIDES } from "../shared/sides.js";
 /** Free-for-all formats, by number of players: "3P" to "10P". */
 export const FFA_TYPES = Array.from({ length: MAX_SIDES - 2 }, (_, i) => `${i + 3}P`);
 // Match formats in the game's mode menu, in its order.
-export const MATCH_TYPES = ["1v1", "2v2", ...FFA_TYPES, "Experiment", "Avalanche"];
-const GAME_MODES: Record<string, string> = { "1v1": "1v1", "2v2": "2v2", experiment: "Experiment", avalanche: "Avalanche" };
+export const MATCH_TYPES = ["1v1", "2v2", ...FFA_TYPES, "Blitz", "Experiment", "Avalanche"];
+const GAME_MODES: Record<string, string> = { "1v1": "1v1", "2v2": "2v2", blitz: "Blitz", experiment: "Experiment", avalanche: "Avalanche" };
 /** The match format: the replay's own mode or, for free-for-all lobbies and older
  * replays, its number of sides and players per side. Games on maps with more than two
  * colours can be saved as "1v1" or "2v2", so those modes count only with two sides.
@@ -36,6 +36,7 @@ export const MODE_GROUPS: { label: string; types: string[] }[] = [
   { label: "1v1", types: ["1v1"] },
   { label: "2v2", types: ["2v2"] },
   { label: "FFA", types: FFA_TYPES },
+  { label: "Blitz", types: ["Blitz"] },
   { label: "Experiment", types: ["Experiment"] },
   { label: "Avalanche", types: ["Avalanche"] },
 ];

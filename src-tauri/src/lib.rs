@@ -108,7 +108,7 @@ struct ReplaySummary {
     file_path: String,
     #[serde(default)]
     version: Option<String>,
-    // The game's match format ("1v1", "2v2", "v3", "v4", "ffa", "experiment", "avalanche").
+    // The game's match format ("1v1", "2v2", "v3", "v4", "ffa", "blitz", "experiment", "avalanche").
     #[serde(default)]
     mode: Option<String>,
     // Players per side; 2v2 replays list two usernames for each color.
@@ -1399,6 +1399,7 @@ fn thumbnail_source_for_replay(
 }
 
 fn map_image_path(game_root: &Path, map_id: &str) -> Option<PathBuf> {
+    let map_id = replay_sim::deployments::geo_layout(map_id).and_then(|map| map["path"].as_str()).unwrap_or(map_id);
     let normalized = map_id.replace('\\', "/");
     if normalized.ends_with(".png") {
         // Replays are untrusted. Only relative map image paths within the game are allowed.

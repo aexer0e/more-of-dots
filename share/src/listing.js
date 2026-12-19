@@ -1,7 +1,7 @@
 // The list of every shared replay, for the site's All replays section:
 //   GET /replays?sort=&modes=&maps=&player=&map=&q=&refs=&min=&max=&offset=&limit=
 //     sort    newest (the default), oldest, shortest or longest
-//     modes   match formats to show, comma separated (1v1,2v2,3P to 10P,Experiment,Avalanche); all when left out
+//     modes   match formats to show, comma separated (1v1,2v2,3P to 10P,Blitz,Experiment,Avalanche); all when left out
 //     maps    vanilla, custom or both; both when left out
 //     player  one player's replays, by exact name in any case
 //     map     one map's replays, by its keys, comma separated (an official map can be
@@ -26,7 +26,7 @@
 import { details, fromBase64, replayText } from "./replay.js";
 import { MAX_SIDES } from "../../src/shared/sides.js";
 
-export const MATCH_TYPES = ["1v1", "2v2", ...Array.from({ length: MAX_SIDES - 2 }, (_, i) => `${i + 3}P`), "Experiment", "Avalanche"];
+export const MATCH_TYPES = ["1v1", "2v2", ...Array.from({ length: MAX_SIDES - 2 }, (_, i) => `${i + 3}P`), "Blitz", "Experiment", "Avalanche"];
 const MAX_THUMB = 768 << 10;
 const MAX_PAGE = 48;
 const MAX_KEYS = 200;

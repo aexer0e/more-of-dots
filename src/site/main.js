@@ -390,7 +390,7 @@ function choose() {
 // every replay shared from the site or the app, by the share worker.
 const SORTS = [["newest", "Newest"], ["oldest", "Oldest"], ["shortest", "Shortest"], ["longest", "Longest"]];
 // Free-for-alls are one option, FFA, with its player counts chosen below it.
-const MODES = [["1v1", "1v1"], ["2v2", "2v2"], ["FFA", "FFA"], ...FFA_TYPES.map((type) => [type, type.replace("P", "")]), ["Experiment", "Experiment"], ["Avalanche", "Avalanche"]];
+const MODES = [["1v1", "1v1"], ["2v2", "2v2"], ["FFA", "FFA"], ...FFA_TYPES.map((type) => [type, type.replace("P", "")]), ["Blitz", "Blitz"], ["Experiment", "Experiment"], ["Avalanche", "Avalanche"]];
 const ffaChecked = (selected) => {
   const chosen = FFA_TYPES.filter((type) => selected.has(type)).length;
   return chosen === FFA_TYPES.length ? "true" : chosen ? "mixed" : "false";
@@ -978,8 +978,8 @@ async function renderMine() {
   const element = $("#mine");
   if (!element) return;
   let list = await listReplays().catch(() => []);
-  // Replays kept before the site read their match format get them once.
-  const older = list.filter((r) => !("mapKey" in r));
+  // Early 1.5.2 imports were classified by team size, including Blitz games.
+  const older = list.filter((r) => !("mapKey" in r) || (r.version === "1.5.2" && !r.blitzChecked));
   if (older.length) {
     const refreshed = await Promise.all(older.map((r) => refreshDetails(r).catch(() => r)));
     list = list.filter((r) => !older.includes(r)).concat(refreshed);

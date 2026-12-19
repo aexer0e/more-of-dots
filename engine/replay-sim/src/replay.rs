@@ -265,9 +265,9 @@ impl Replay {
     }
 
     pub fn approximate_rules(&self) -> bool {
-        !matches!(self.version.as_str(), "1.4.1" | "1.5.1")
+        !matches!(self.version.as_str(), "1.4.1" | "1.5.1" | "1.5.2")
             || self.legacy_production
-            || !matches!(self.source_mode.as_str(), "classic" | "experiment" | "avalanche" | "1v1" | "2v2" | "v3" | "v4" | "ffa")
+            || !matches!(self.source_mode.as_str(), "classic" | "blitz" | "experiment" | "avalanche" | "1v1" | "2v2" | "v3" | "v4" | "ffa")
     }
 
     pub fn simulation_profile(&self) -> &'static str {
@@ -339,7 +339,9 @@ impl Replay {
                 Value::Number(number) => number.to_string(),
                 _ => String::new(),
             };
-            return Err(if !id.is_empty() {
+            return Err(if text(root, "mode") == Some("blitz") {
+                "This Blitz replay is missing its starting units. Open the original .rep with the Blitz layout.".into()
+            } else if !id.is_empty() {
                 format!("This replay records map number ({id}), but the player has no layout of starting units and cities for this map and mode yet. Any replay of this map that records its full layout, such as one from experiment mode, provides it once it is among your replays.")
             } else {
                 "This replay does not record its map, so it cannot be played back.".into()

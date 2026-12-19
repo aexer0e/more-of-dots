@@ -100,6 +100,17 @@ test('matchup titles group teammates', () => {
   assert.equal(matchupTitle([{ name: 'a' }, { name: 'b' }, { name: 'c' }]), 'a vs b vs c');
 });
 
+test('Blitz stays distinct from duels in both libraries and shared replay filters', async () => {
+  const mode = matchType('blitz', 2, 1);
+  assert.equal(mode, 'Blitz');
+  const game = record(['Ann', 'Eve'], 'f14', { matchType: mode });
+  assert.ok(matchesReplay(game, filters({ enabledTypes: new Set(['Blitz']) })));
+  assert.ok(!matchesReplay(game, filters({ enabledTypes: new Set(['1v1']) })));
+  const shared = await columns(JSON.stringify({ version: '1.5.2', mode: 'blitz', map: { path: 'assets/fahero_maps/map14.png' }, player_usernames: [['Ann'], ['Eve']] }));
+  assert.equal(shared.mode, mode);
+  assert.equal(modeSummary(new Set([mode])), 'Blitz');
+});
+
 test('the match format comes from the mode, or from the sides and team size', () => {
   assert.equal(matchType('v3', 3, 1), '3P');
   assert.equal(matchType('avalanche', 2, 1), 'Avalanche');
@@ -121,18 +132,18 @@ test('free-for-alls are named by their number of players, up to ten', () => {
   assert.equal(matchType('v4', 2, 1), '4P', 'an older saved mode still names its size');
   assert.equal(matchType(null, 12, 1), '10P');
   assert.deepEqual(WORKER_TYPES, MATCH_TYPES, 'the share worker lists the same formats');
-  for (const mode of [null, '1v1', '2v2', 'v3', 'v4', 'ffa', 'classic', 'experiment', 'avalanche'])
+  for (const mode of [null, '1v1', '2v2', 'v3', 'v4', 'ffa', 'classic', 'blitz', 'experiment', 'avalanche'])
     for (let sides = 1; sides <= 11; sides++)
       for (const team of [1, 2]) assert.equal(workerMatchType(mode, sides, team), matchType(mode, sides, team), `${mode} ${sides} ${team}`);
 });
 
 test('the Mode filter folds the free-for-all counts into FFA', () => {
-  assert.deepEqual(modeLabels(new Set(MATCH_TYPES)), ['1v1', '2v2', 'FFA', 'Experiment', 'Avalanche']);
+  assert.deepEqual(modeLabels(new Set(MATCH_TYPES)), ['1v1', '2v2', 'FFA', 'Blitz', 'Experiment', 'Avalanche']);
   assert.deepEqual(modeLabels(new Set(['3P', '4P'])), ['FFA 3P-4P']);
   assert.deepEqual(modeLabels(new Set(['1v1', '10P'])), ['1v1', 'FFA 10P']);
   assert.deepEqual(modeLabels(new Set(['3P', '10P'])), ['FFA 3, 10P']);
   assert.equal(modeSummary(new Set(MATCH_TYPES)), 'All');
-  assert.equal(modeSummary(new Set(MATCH_TYPES.filter((type) => type !== '3P'))), '5 modes');
+  assert.equal(modeSummary(new Set(MATCH_TYPES.filter((type) => type !== '3P'))), '6 modes');
   assert.equal(modeSummary(new Set(['1v1', ...FFA_TYPES])), '1v1, FFA');
   assert.equal(modeSummary(new Set(['1v1'])), '1v1');
 });

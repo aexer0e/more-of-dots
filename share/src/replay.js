@@ -97,7 +97,7 @@ function topLevel(text) {
 
 // The game's mode names, as the match formats the site and More of Dots filter by.
 // src/replays/filters.ts has the same rules; free-for-alls are "3P" to "10P".
-const MODES = { "1v1": "1v1", "2v2": "2v2", experiment: "Experiment", avalanche: "Avalanche" };
+const MODES = { "1v1": "1v1", "2v2": "2v2", blitz: "Blitz", experiment: "Experiment", avalanche: "Avalanche" };
 
 /// The match format: the replay's own mode, or, for free-for-all lobbies and older
 /// replays, its number of sides and players per side. Games on maps with more than two

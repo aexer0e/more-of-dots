@@ -10,7 +10,7 @@ import { readInstalledMaps } from './installed-maps.mjs';
 test('installed map discovery refreshes after updates and excludes user map folders', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'mod-installed-maps-'));
   try {
-    for (const folder of ['assets/zolamare_maps', 'assets/custom_maps', 'map_editor']) {
+    for (const folder of ['assets/zolamare_maps', 'assets/custom_maps', 'assets/geo_maps', 'map_editor']) {
       await fs.mkdir(path.join(root, folder), { recursive: true });
     }
     const replay = { map: { path: 'assets/zolamare_maps/map55.png' } };
@@ -18,7 +18,11 @@ test('installed map discovery refreshes after updates and excludes user map fold
     await fs.writeFile(path.join(root, replay.map.path), 'official image');
     await fs.writeFile(path.join(root, 'assets/custom_maps/custom.png'), 'user map');
     await fs.writeFile(path.join(root, 'map_editor/generated_map55.png'), 'editor map');
+    await fs.writeFile(path.join(root, 'assets/geo_maps/baltic_sea.png'), 'geo');
     const catalog = await readInstalledMaps(root);
+    const geo = { mapKey: 'vanilla:assets/geo_maps/baltic_sea.png', mapLabel: 'Geo Baltic Sea' };
+    assert.deepEqual(await catalog.identity({ map: 'baltic_sea' }), geo);
+    assert.deepEqual(await catalog.identity({ map: { path: 'assets/geo_maps/baltic_sea.png' } }), geo);
     assert.equal(await catalog.isVanilla(replay), true);
     const identity = await catalog.identity(replay);
     assert.deepEqual(identity, { mapKey: 'vanilla:assets/zolamare_maps/map55.png', mapLabel: 'Zolamare 55' });

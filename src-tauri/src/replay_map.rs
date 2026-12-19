@@ -2,8 +2,8 @@
 //!
 //! A replay records its map in one of three ways: a custom map object with its
 //! terrain image (`map`, or `custom_map` in older files), an official map's
-//! object with its layout but no image (experiment replays), or only the
-//! official map's number. Layouts the replay leaves out come from the engine's
+//! object with its layout but no image (Blitz and experiment replays), or only
+//! the official map's number or Geo name. Layouts the replay leaves out come from the engine's
 //! deployment catalog, and official terrain comes from the game's own images.
 //! Experiment layouts list shock units apart; `maps::to_game_format` puts them
 //! back among the infantry, where the engine takes them from.
@@ -51,9 +51,9 @@ pub(super) fn map_from_replay(bytes: &[u8], game_root: Option<&Path>, replay_dir
     let layout = if recorded.get("infantry").is_some() {
         recorded.clone()
     } else {
-        let number = number.clone().ok_or("This replay records neither its map nor a map number.")?;
-        deployments::try_resolve(&Value::String(number.clone()), Some("classic"), replay_dirs)
-            .ok_or_else(|| format!("More of Dots has no layout of starting units and cities for map {number}."))?
+        let id = number.as_deref().or_else(|| recorded.as_str()).or(image.as_deref()).ok_or("This replay does not identify its map.")?;
+        deployments::try_resolve(&Value::String(id.into()), root.get("mode").and_then(Value::as_str), replay_dirs)
+            .ok_or_else(|| format!("More of Dots has no layout of starting units and cities for map {id}."))?
     };
 
     let terrain = match surface(&layout).or_else(|| surface(recorded)) {

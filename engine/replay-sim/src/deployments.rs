@@ -1,4 +1,4 @@
-//! Terrain images do not contain unit IDs, types, cities or capitals. Number-only
+//! Terrain images do not contain unit IDs, types, cities or capitals. ID-only
 //! recordings need a deployment catalog as well as their PNG. Keep explicit map
 //! objects authoritative: custom scenarios may reuse an official terrain image.
 
@@ -23,8 +23,25 @@ pub fn rules_mode(mode: Option<&str>) -> &'static str {
     match normalize_mode(mode).as_str() {
         "experiment" => "experiment",
         "avalanche" => "avalanche",
+        // Blitz records the reduced armies in order. Keep this layout separate
+        // so a full classic army never supplies IDs for a Blitz recording or vice versa.
+        "blitz" => "blitz",
         _ => "classic",
     }
+}
+
+/// 1.5.2 Geo maps use string IDs (e.g. "baltic_sea") instead of numbers.
+/// Resolve only known keys, never a path supplied by the replay.
+pub fn geo_layout(id: &str) -> Option<&'static Value> {
+    static GEO: OnceLock<Value> = OnceLock::new();
+    let id = id.trim().to_ascii_lowercase().replace('\\', "/");
+    let name = id.strip_prefix("assets/geo_maps/").unwrap_or(&id);
+    let key = name.strip_suffix(".png").unwrap_or(name);
+    if !key.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+        return None;
+    }
+    let maps = GEO.get_or_init(|| serde_json::from_str(include_str!("../../maps/geo.json")).expect("invalid Geo layouts"));
+    maps.get(key)
 }
 
 fn map_number(id: &Value) -> Option<i32> {
@@ -41,12 +58,19 @@ fn map_number(id: &Value) -> Option<i32> {
 }
 
 /// Every map plays in every match format, so the format only picks the rules:
-/// experimental and avalanche have their own layouts, everything else (1v1,
+/// experiment, avalanche and blitz have their own layouts, everything else (1v1,
 /// 2v2, free-for-all and unfamiliar labels) uses the classic one. A format
 /// that names its number of colors still needs a map with that many.
 pub fn try_resolve(id: &Value, mode: Option<&str>, replay_dirs: &[PathBuf]) -> Option<Value> {
-    let number = map_number(id)?;
     let profile = rules_mode(mode);
+    if let Some(layout) = id.as_str().and_then(geo_layout) {
+        return match profile {
+            "classic" => Some(layout.clone()),
+            "experiment" => try_convert(&serde_json::json!({ "classic": layout }), profile),
+            _ => None,
+        };
+    }
+    let number = map_number(id)?;
     let known = catalog().get(number.to_string()).and_then(|entry| entry.get(profile).cloned().or_else(|| try_convert(entry, profile)));
     let map = match known {
         Some(map) => map,
@@ -65,7 +89,7 @@ pub fn try_resolve(id: &Value, mode: Option<&str>, replay_dirs: &[PathBuf]) -> O
 
 /// Every official map can be played in each mode, and a replay that carries its
 /// map carries the whole layout. So a map the catalog lacks, such as one added
-/// by a game update, takes its layout from the newest replay of it in any mode.
+/// by a game update, takes its layout from the newest replay with a compatible layout.
 fn from_replays(number: i32, profile: &str, replay_dirs: &[PathBuf]) -> Option<Value> {
     let image = format!("/map{number}.png");
     let mut files = Vec::new();
@@ -96,10 +120,6 @@ fn from_replays(number: i32, profile: &str, replay_dirs: &[PathBuf]) -> Option<V
             Some(Value::String(mode)) => rules_mode(Some(mode)),
             _ => "classic",
         };
-        // Avalanche layouts are their own; they neither serve nor come from the others.
-        if (recorded == "avalanche") != (profile == "avalanche") {
-            continue;
-        }
         if recorded == profile {
             return Some(candidate.clone());
         }

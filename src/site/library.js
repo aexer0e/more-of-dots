@@ -80,6 +80,7 @@ export async function readHeader(bytes) {
   return {
     players: teams.map((team) => team.join(" & ")),
     version: replay.version ?? null,
+    blitzChecked: true,
     frames: Number(replay.end) || 0,
     mode: matchType(typeof replay.mode === "string" ? replay.mode : null, teams.length, Math.max(1, ...teams.map((team) => team.length))),
     custom: Boolean(surface),

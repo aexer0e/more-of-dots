@@ -108,6 +108,10 @@ export async function seedExamples() {
   const mapImage = async (raw) => {
     const map = raw.custom_map ?? raw.map;
     if (map?.map_surface) return Buffer.from(map.map_surface.replace(/^data:image\/png;base64,/, ''), 'base64');
+    if (typeof map === 'string' && /^[a-z_]+$/.test(map)) {
+      const file = safeMapPath(game, `assets/geo_maps/${map}.png`);
+      if (file) return fs.readFile(file).catch(() => null);
+    }
     if (map?.path) {
       const candidate = safeMapPath(game, map.path);
       if (candidate) return fs.readFile(candidate).catch(() => null);

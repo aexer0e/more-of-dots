@@ -123,7 +123,7 @@ impl MapFiles {
             return Some(bytes);
         }
         let lower = normalized.to_lowercase();
-        // Official maps (fahero, zolamare, eronion) come from the installed game when it is available.
+        // Official maps (fahero, zolamare, eronion, geo) come from the installed game when it is available.
         if lower.starts_with("assets/") && !normalized.contains("..") {
             for directory in self.game_dirs.clone() {
                 if let Some(bytes) = self.find(Root::Disk(&directory), &normalized) {
@@ -140,6 +140,7 @@ impl MapFiles {
             || lower.starts_with("assets/fahero_maps/")
             || lower.starts_with("assets/zolamare_maps/")
             || lower.starts_with("assets/eronion_maps/")
+            || lower.starts_with("assets/geo_maps/")
         {
             if let Some(bytes) = self.find(Root::Bundled, &file_name) {
                 return Some(bytes);

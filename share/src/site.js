@@ -1,26 +1,19 @@
 // Serves the hosted site's pages at their paths, each with the link preview chat
 // apps read: the site's page from GitHub Pages with a <base> naming the site's
-// folder, its title, and Open Graph tags. A tournament page's tags come from
-// og/pages.json, which the site build writes with the card pictures
-// (scripts/og-cards.mjs); a shared replay's are read from the replay, and its card
-// is the one the sharer's browser drew. Every other request passes through.
-// SITE_ORIGIN, when set, is where the site is served from instead, for testing.
+// folder, its title, and Open Graph tags. The site build writes og/pages.json
+// for static pages. Shared replay and draft cards live beside their recordings.
+import { clock, draftTeams, mapName } from "../../src/shared/preview-card.js";
+import { invitePng } from "./invite.js";
 import { describe } from "./listing.js";
 
 export const SITE = "/wod-replay-player";
 const NAME = "War of Dots Replays";
 const HOME = { title: NAME, description: "Watch War of Dots replays in the browser." };
-const LEADERBOARD = { title: "Leaderboard", description: "The War of Dots Elo and World victory top 100, and how players have moved." };
 // The site's files, as opposed to its pages.
 const FILES = /^(assets|engine|maps|tournaments|audio|og)\/|\.[a-z0-9]+$/i;
 const ID = /^[0-9a-f]{16}$/;
 
 const escape = (value) => String(value).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const clock = (frames) => {
-  const s = Math.floor(frames / 30);
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-};
-
 // og/pages.json, checked again every five minutes.
 let index = null,
   indexAt = 0;
@@ -35,39 +28,63 @@ function pageIndex(origin) {
   return index;
 }
 
+const DRAFT = /^[0-9a-f-]{36}$/;
 async function sharedPreview(env, id) {
-  const row = await env.DB.prepare("SELECT players, frames, version, card IS NOT NULL AS card FROM replays WHERE id = ?").bind(id).first();
+  let row = await env.DB.prepare("SELECT players, frames, version, mode, custom, map, card IS NOT NULL AS card FROM replays WHERE id = ?").bind(id).first();
   if (!row) return null;
-  let { players, frames, version } = row;
-  // Replays shared before previews are described once, on their first preview.
-  if (players === null) {
+  if (!row.players || !row.mode) {
     const { data } = await env.DB.prepare("SELECT data FROM replays WHERE id = ?").bind(id).first();
-    ({ players, frames, version } = await describe(env, id, data));
+    row = { ...row, ...await describe(env, id, data) };
   }
-  const names = JSON.parse(players);
-  // A free-for-all of five or more is named by its size; its players are listed below.
-  const crowd = names.length >= 5;
-  const facts = [crowd ? names.join(", ") : null, frames ? clock(frames) : null, version ? `v${version}` : null].filter(Boolean).join(" · ");
+  const names = JSON.parse(row.players);
+  const ffa = names.length > 2;
+  const mode = row.custom === 2 ? "Nations" : row.mode;
   return {
-    title: crowd ? `${names.length}-player FFA` : names.length ? names.join(" vs ") : "A shared replay",
-    description: (row.card && !crowd) || !facts ? `Shared on ${NAME}` : facts,
-    image: row.card ? `og/r/${id}.jpg` : null,
+    title: ffa ? names.length + "-player FFA" : names.join(" vs ") || "A shared replay",
+    description: [ffa ? names.join(", ") : mode, mapName(row.map), row.frames && clock(row.frames), row.version && "v"+row.version].filter(Boolean).join(" · "),
+    image: row.card ? "og/r/"+id+".jpg?v=5" : null,
   };
 }
 
-async function previewFor(url, origin, path, env) {
-  const parts = path.split("/").filter(Boolean).map((part) => {
-    try {
-      return decodeURIComponent(part);
-    } catch {
-      return part;
-    }
+async function draftPreview(env, id, fallback) {
+  const game = await env.DB.prepare("SELECT players, label, frames, card IS NOT NULL AS card FROM draft_games WHERE id = ?").bind(id).first();
+  if (!game) return null;
+  const teams = draftTeams(JSON.parse(game.players));
+  return {
+    title: teams.map(team => team[0].name).join(" vs ") + " · " + teams.map(t => t.length).join("v"),
+    description: mapName(game.label) + " · " + clock(game.frames),
+    image: game.card ? "og/draft/"+id+".jpg?v=5" : fallback,
+  };
+}
+
+export async function previewFor(url, origin, path, env) {
+  const parts = path.split("/").filter(Boolean).map(part => {
+    try { return decodeURIComponent(part); } catch { return part; }
   });
-  if (parts[0] === "r" && ID.test(parts[1] ?? "")) return (await sharedPreview(env, parts[1])) ?? HOME;
-  if (parts.length === 1 && parts[0] === "leaderboard") return LEADERBOARD;
+  const key = parts.join("/");
+  const params = url.searchParams;
+  if (parts[0] === "r" && ID.test(parts[1] ?? "")) {
+    const shared = await sharedPreview(env, parts[1]);
+    if (shared) return shared;
+  }
+  if (parts[0] === "mine" || parts[0] === "s") return HOME;
   const { pages, aliases } = await pageIndex(origin);
-  if (parts.length && aliases[parts[0]]) parts[0] = aliases[parts[0]];
-  return pages[parts.join("/")] ?? HOME;
+  if (parts[0] === "r") return pages.missing ?? HOME;
+  if (key === "drafting" && params.has("match")) {
+    const id = params.get("match");
+    const preview = DRAFT.test(id) && await draftPreview(env, id, pages.drafting?.image);
+    return preview || pages.missing || HOME;
+  }
+  if (key === "play" || key === "play.html") {
+    const room = params.get("room");
+    if (/^\d{4}$/.test(room) && pages["play?room"]) return {...pages["play?room"], image:"og/room/"+room+".png"};
+    if (params.get("new") === "experiment") return pages["play?new=experiment"] ?? pages.play ?? HOME;
+    if (params.has("from")) return pages["play?from"] ?? pages.play ?? HOME;
+    return pages.play ?? HOME;
+  }
+  if (parts.length && Object.hasOwn(aliases, parts[0])) parts[0] = aliases[parts[0]];
+  const route = parts.join("/");
+  return Object.hasOwn(pages, route) ? pages[route] : pages[""] ?? HOME;
 }
 
 function withPreview(page, preview, url) {
@@ -106,18 +123,29 @@ export async function site(request, env) {
   const pass = () => (env.SITE_ORIGIN ? fetch(new Request(`${origin}${url.pathname}${url.search}`, request)) : fetch(request));
   if (url.pathname === SITE) return Response.redirect(`${url.origin}${SITE}/${url.search}`, 301);
   const path = url.pathname.slice(SITE.length + 1);
+  const room = /^og\/room\/(\d{4})\.png$/.exec(path);
+  if (room) {
+    const url = origin + SITE + "/og/";
+    try {
+      const [background, digits] = await Promise.all(["invite", "digits"].map(async name => (await fetch(url+name+".png")).arrayBuffer()));
+      const image = invitePng(background, digits, room[1]);
+      return new Response(image, {headers:{"Content-Type":"image/png","Cache-Control":"public, max-age=86400"}});
+    } catch {
+      return fetch(url + "invite.png");
+    }
+  }
   const card = /^og\/r\/([0-9a-f]{16})\.jpg$/.exec(path);
-  if (card) {
-    const row = await env.DB.prepare("SELECT card FROM replays WHERE id = ? AND card IS NOT NULL").bind(card[1]).first();
+  const draft = /^og\/draft\/([a-f0-9-]{36})\.jpg$/.exec(path);
+  if (card || draft) {
+    const row = await env.DB.prepare(draft ? "SELECT card FROM draft_games WHERE id = ? AND card IS NOT NULL" : "SELECT card FROM replays WHERE id = ? AND card IS NOT NULL").bind((draft || card)[1]).first();
     return row
       ? new Response(new Uint8Array(row.card), { headers: { "Content-Type": "image/jpeg", "Cache-Control": "public, max-age=86400" } })
       : new Response("Not found", { status: 404 });
   }
-  if ((request.method !== "GET" && request.method !== "HEAD") || FILES.test(path)) return pass();
-  // The play page (play?room=1234) is its own file.
-  if (path === "play") return fetch(new Request(`${origin}${SITE}/play.html${url.search}`, request));
-  // Requests from this worker to its own site reach GitHub Pages, not the worker again.
-  const page = await fetch(`${origin}${SITE}/`);
+  const play = path === "play" || path === "play.html";
+  if ((request.method !== "GET" && request.method !== "HEAD") || (!play && FILES.test(path))) return pass();
+  // Keep the multiplayer client as the document behind all play links.
+  const page = await fetch(origin + SITE + (play ? "/play.html" : "/"));
   if (!page.ok) return page;
   let preview = HOME;
   try {

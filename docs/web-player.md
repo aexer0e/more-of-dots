@@ -70,15 +70,17 @@ Chat apps such as Discord show a preview of a link from tags in the page's HTML,
 
 | Page | Preview |
 |---|---|
-| A tournament game | `<players> · <map>` and the tournament, with a card: the map, the players in their colours, the map, length and round |
-| A match | `<winner> <score> <loser>` and its round, with a card of its maps and lengths when it has replays |
-| A tournament | Its name, when it ran and its number of replays, no picture |
-| Its replays page | Its name and number of replays, no picture |
-| A shared replay | Its players and length, with the card its sharer's browser drew |
-| The leaderboard | Its name and description, no picture |
-| Anything else | The site's name and description, no picture |
+| Tournament games and shared replays | Players, map, duration and opening position. Troop curves use the first quarter of play. |
+| Tournament series | Opening game and total duration, or a matchup card when no recording exists. Scores and winners are omitted. |
+| Tournament bracket and archive | Event name, dates and recorded match or replay counts |
+| Drafting | The board or the selected match with team rosters and combined troop histories |
+| Multiplayer | Lobby, experiment, continue or invite with the four-digit room code |
+| Home, leaderboard and missing replays | Illustrated page previews |
+| Local and external recordings | Generic site description |
 
-The site build writes `og/pages.json`, the title and description of every tournament page, and the tournament cards under `og/`, with `scripts/og-cards.mjs` (satori lays them out, resvg draws them). A tournament's aliases are listed there too. A shared replay's preview is read from the replay when it is shared; replays shared before previews are read on their first preview. Its card is drawn by `src/site/card.js` in the sharer's browser, in the same layout and font (Inter, under the SIL Open Font License in `scripts/og/OFL.txt`), and uploaded after the replay.
+The build writes the static images and route metadata in `og/pages.json` with `scripts/og-cards.mjs`. The Worker reads this index for page paths and tournament aliases, and serves `play.html` for multiplayer. Fragments such as `#/drafting` reach the server as the home page. Share the direct `drafting` path for a board preview.
+
+The desktop app, browser and build all use `src/shared/preview-card.js` with Inter (SIL Open Font License in `scripts/og/OFL.txt`). The browser and app upload a JPEG with each share. The draft form includes its JPEG with the recording. Apply the share migrations before deploying the Worker. To regenerate older public previews, run `node share/scripts/preview-cards.mjs` with a release build of replay-sim, inspect the images in `build/preview-v5`, then use `--publish` to update those image columns. Local review comments stay under `runtime/`.
 
 Chat apps keep a link's preview for a while, so a changed page can show its old preview in a link posted before.
 

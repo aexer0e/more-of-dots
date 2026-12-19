@@ -40,6 +40,7 @@ export async function shareKept(id) {
 export async function copyShareLink(id) {
   const uploaded = Promise.resolve(id).then(async (resolved) => {
     await shareKept(resolved);
+    await addCard(resolved).catch(() => {});
     return resolved;
   });
   try {
@@ -50,10 +51,7 @@ export async function copyShareLink(id) {
     if (failed) throw failed;
     return `Link: ${shareLink(await uploaded)}`;
   } finally {
-    void uploaded.then(async (resolved) => {
-      await addCard(resolved);
-      await addTroops(resolved);
-    }, () => {});
+    void uploaded.then(addTroops).catch(() => {});
   }
 }
 
@@ -75,8 +73,7 @@ export async function addCard(id) {
   if (!token || record.shared.card === CARD_VERSION) return;
   try {
     const picture = record.thumb ?? mapPicture(record.mapRef, await publishedMaps());
-    const troops = await replayTroops(record);
-    await uploadCard(id, token, await drawCard({ players: record.players, frames: record.frames, version: record.version, picture, troops }, base));
+    await uploadCard(id, token, await drawCard({ players: record.players, frames: record.frames, version: record.version, picture, replay: record.blob, troops: await replayTroops(record) }, base));
     const current = await getReplay(id);
     if (current?.shared) await saveReplay({ ...current, shared: { ...current.shared, card: CARD_VERSION } });
   } catch {
@@ -116,11 +113,18 @@ const simulateTroops = (record) =>
     };
     troopWorker.postMessage({ troops: true, file: record.blob, base });
   });
+// Draft recordings use the same single worker without entering the personal library.
+export function queuedTroops(record) {
+  const request = troopQueue.then(() => simulateTroops(record)).catch(() => null);
+  troopQueue = request;
+  return request;
+}
 /// The troop lines of a kept replay, or null when it cannot be simulated.
 export function replayTroops(record) {
   if (record.troops) return Promise.resolve(record.troops);
   if (!troopRequests.has(record.id)) {
-    const request = troopQueue.then(() => simulateTroops(record)).then(async (troops) => {
+    const request = queuedTroops(record).then(async (troops) => {
+      if (!troops) return null;
       const current = await getReplay(record.id);
       if (current) await saveReplay({ ...current, troops, cellGroupsChecked: true });
       return troops;

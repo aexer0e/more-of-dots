@@ -106,8 +106,11 @@ async function results(request, env, db, live) {
     if (live) {
       const id = crypto.randomUUID();
       const {bytes, frames} = replay;
-      const writes = [db.prepare("INSERT INTO draft_games(id,saved,map,label,winner,players,frames,size) VALUES(?,?,?,?,?,?,?,?)")
-        .bind(id,...fields,frames,bytes.length)];
+      const picture = form.get("card");
+      const jpeg = picture instanceof File && picture.size <= 512 * 1024 ? new Uint8Array(await picture.arrayBuffer()) : null;
+      const card = jpeg?.[0] === 0xff && jpeg[1] === 0xd8 && jpeg[2] === 0xff ? jpeg.buffer : null;
+      const writes = [db.prepare("INSERT INTO draft_games(id,saved,map,label,winner,players,frames,size,card) VALUES(?,?,?,?,?,?,?,?,?)")
+        .bind(id,...fields,frames,bytes.length,card)];
       for (let i=0; i<bytes.length; i+=chunk) {
         writes.push(db.prepare("INSERT INTO draft_replay_parts(game_id,part,data) VALUES(?,?,?)")
           .bind(id,i/chunk,bytes.slice(i,i+chunk).buffer));

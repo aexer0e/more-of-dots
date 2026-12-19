@@ -1,0 +1,23 @@
+import type { MapData } from "../map-editor/lib/types";
+interface BattlefieldPlan {
+  w: number;
+  h: number;
+  fronts: number[][][];
+  cities: number[][];
+  bridges: number[][][];
+  icons: { name: string; x: number; y: number; w: number; h: number }[];
+  stroke: number;
+  radius: number;
+}
+export function battlefieldPlan(
+  map: MapData,
+  width: number,
+  mode: string | undefined,
+  outputWidth: number,
+  teams?: number[] | null,
+): BattlefieldPlan | null;
+export function paintFormation(
+  canvas: HTMLCanvasElement,
+  plan: BattlefieldPlan | null,
+  base: string | ((name: string) => string),
+): Promise<void>;

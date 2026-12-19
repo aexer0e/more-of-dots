@@ -5,7 +5,7 @@ import { decodePng } from './recolor-sides.mjs';
 import { zoomView } from '../src/player/view.js';
 import { frontLines } from '../src/player/frontline.js';
 import { SIDE_NAMES, SIDE_RGB } from '../src/shared/sides.js';
-import { draftImage, tankNames } from '../src/site/drafting/tanks.js';
+import { tankNames } from '../src/site/drafting/tanks.js';
 import { replayArt, battlefieldArt, frameUsesDots, startingSprite, unitArt, unitLayer, unitSize, unitSprite, usesDots } from '../src/shared/unit-art.js';
 
 test('Draft keeps only borders shared by opposing teams and preserves the unfiltered map', () => {
@@ -41,38 +41,43 @@ test('frame styling follows the original sides even without labels or surviving 
   assert.equal(frameUsesDots({ core: {} }, 4), false);
 });
 
-test('5P through 10P keep outlined markers in Play and the editor', () => {
+test('Play and editor keep real tanks and heavy ships for 5P through 10P', () => {
   for (let sides = 5; sides <= 10; sides++) {
     const outlined = usesDots(sides);
     for (let color = 0; color < sides; color++) {
       for (const type of ['infantry', 'motorised', 'tank']) {
-        const name = type === 'tank' ? `dot_heavy_${SIDE_NAMES[color]}` : `dot_${SIDE_NAMES[color]}`;
+        const name = type === 'tank' ? SIDE_NAMES[color] + '_tank_100' : `dot_${SIDE_NAMES[color]}`;
         assert.ok(battlefieldArt.includes(name));
         assert.equal(startingSprite(sides, color, type), name);
         for (const ship of [true, false]) {
           const dot = { type, color, ship, health: 30, max_health: 100 };
+          if (type === 'tank') {
+            const sprite = SIDE_NAMES[color] + (ship ? '_heavy_ship' : '_tank_50');
+            assert.equal(unitSprite(dot, outlined), sprite);
+            assert.equal(unitArt[unitLayer(dot, outlined)], sprite);
+            assert.equal(unitSprite(dot, outlined, true), ship ? sprite : SIDE_NAMES[color] + '_tank_15');
+            assert.deepEqual(unitSize(dot, outlined), ship ? [36, 18] : [24, 24]);
+            continue;
+          }
           assert.equal(unitSprite(dot, outlined), name);
           assert.equal(unitSprite(dot, outlined, true), name);
           assert.equal(unitArt[unitLayer(dot, outlined)], name);
-          assert.deepEqual(unitSize(dot, outlined), type === 'tank' ? [30, 30] : [24, 24]);
+          assert.deepEqual(unitSize(dot, outlined), [24, 24]);
         }
       }
     }
   }
 });
 
-test('Drafting uses the in-game tank in every colour and preserves facing and light units', () => {
+test('Drafting, Play and the editor agree on the tank sprite in every colour', () => {
   for (const [side, colour] of SIDE_NAMES.entries()) {
-    const draw = { name: startingSprite(10, side, 'tank'), position: [57, 90], direction: [0, 1], size: [30, 30] };
-    const tank = draftImage(draw);
-    assert.deepEqual(tank, { ...draw, name: `${colour}_tank_100`, size: [24, 24] });
-    assert.equal(tank.name, tankNames[side]);
-    const { width, height, pixels } = decodePng(readFileSync(new URL(`../public/player-assets/${tank.name}.png`, import.meta.url)));
+    const name = startingSprite(10, side, 'tank');
+    assert.equal(name, tankNames[side]);
+    assert.equal(name, colour + '_tank_100');
+    assert.ok(battlefieldArt.includes(name));
+    const { width, height, pixels } = decodePng(readFileSync(new URL('../public/player-assets/' + name + '.png', import.meta.url)));
     const centre = (height / 2 * width + width / 2) * 4;
     assert.notDeepEqual([...pixels.subarray(centre, centre + 3)], [255, 255, 255]);
-    const light = { ...draw, name: startingSprite(10, side, 'infantry') };
-    assert.equal(draftImage(light), light);
-    assert.equal(draftImage(tank), tank);
   }
 });
 

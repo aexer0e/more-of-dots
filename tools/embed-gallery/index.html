@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Embed gallery · War of Dots</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 38 36'%3E%3Ccircle cx='13' cy='19' r='12' fill='%2379b7ff'/%3E%3Ccircle cx='30' cy='9' r='7' fill='%23ff886d'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="data.js"></script>
+    <script defer src="fable.js"></script>
+    <script defer src="opus.js"></script>
+    <script defer src="neon.js"></script>
+    <script defer src="match-data.js"></script>
+    <script defer src="matches.js"></script>
+    <script defer src="sets.js"></script>
+    <script defer src="links.js"></script>
+    <script defer src="art.js"></script>
+    <script defer src="review.js"></script>
+    <script defer src="gallery.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <div class="brand">
+          <svg width="36" height="34" viewBox="0 0 38 36" aria-hidden="true">
+            <circle cx="12.5" cy="21" r="12" fill="#77afff" />
+            <circle cx="29" cy="9" r="8" fill="#ff886d" /></svg
+          >War of Dots
+        </div>
+        <div class="actions">
+          <button id="myPicks" aria-haspopup="dialog"><i data-icon="bookmark"></i>My picks <span id="pickCount"></span></button>
+          <a href="https://aexer0e.dev/wod-replay-player/" target="_blank" rel="noopener"
+            >Replay site <i data-icon="external"></i></a
+          ><span class="divider"></span><button id="theme" aria-label="Switch to light theme"></button>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <section class="hero">
+        <div>
+          <h1>Embed gallery</h1>
+          <div class="summaryLine">
+            <p id="summary"></p>
+            <a id="roundLink"></a>
+            <label class="bulk"
+              ><span id="bulkLabel">Preview on matches</span><i data-icon="down"></i
+              ><select id="bulk" aria-label="Preview on all links">
+                <option disabled selected value="">Choose a design</option>
+              </select></label
+            >
+          </div>
+        </div>
+        <div class="switch" id="views" role="group" aria-label="Preview version">
+          <button data-view="current">Current</button>
+          <button data-view="concepts">Concepts</button>
+          <button data-view="compare"><i data-icon="split"></i>Compare</button>
+        </div>
+      </section>
+      <section class="tools">
+        <nav id="categories" aria-label="Link category"></nav>
+        <div class="controls">
+          <label class="search"
+            ><i data-icon="search"></i
+            ><input
+              type="search"
+              id="search"
+              placeholder="Search links…"
+              aria-label="Search links by name, map or URL"
+              autocomplete="off"
+            /><kbd>/</kbd></label
+          >
+          <label class="platform"
+            ><i id="appIcon"></i><span id="formatName"></span><i data-icon="down"></i>
+            <select aria-label="Preview format" id="format">
+              <option value="discord">Discord</option>
+              <option value="compact">Compact</option>
+              <option value="art">Image only</option>
+            </select>
+          </label>
+        </div>
+      </section>
+      <section id="setStage" hidden aria-label="Match sets"></section>
+      <div id="results" role="status"></div>
+      <section id="gallery" aria-label="Link previews"></section>
+      <footer><span id="inventory"></span><span>Simulated previews · Concepts are local only</span></footer>
+    </main>
+    <dialog id="details" aria-labelledby="detailTitle"></dialog>
+    <dialog id="picks" aria-labelledby="picksTitle">
+      <div class="detail-head">
+        <h2 id="picksTitle">My picks</h2>
+        <button class="action" id="closePicks" aria-label="Close picks"><i data-icon="close"></i></button>
+      </div>
+      <div class="summaryTools">
+        <select id="pickFilter" aria-label="Filter picks">
+          <option value="all">All links</option>
+          <option value="picked">Picked</option>
+          <option value="open">Undecided</option>
+          <option value="notes">With comments</option>
+        </select>
+        <button class="action" id="exportPicks"><i data-icon="download"></i>Export feedback</button>
+      </div>
+      <div id="pickList"></div>
+    </dialog>
+    <div id="toast" role="status"></div>
+  </body>
+</html>

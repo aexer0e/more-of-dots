@@ -11,10 +11,11 @@
     "version:release-config": "node scripts/version.mjs config --release",
     "check:version": "node --test scripts/version.test.mjs",
     "check:web": "tsc --noEmit",
-    "check:replays": "node --test scripts/replay-filters.test.mjs scripts/nations-maps.test.mjs scripts/troop-lines.test.mjs",
+    "check:replays": "node --test scripts/replay-filters.test.mjs scripts/nations-maps.test.mjs scripts/troop-lines.test.mjs scripts/preview-card.test.mjs",
     "check": "npm run check:version && npm run check:leaderboard && npm run check:nations && npm run check:map && npm run check:examples && npm run check:replays && npm run check:player && npm run check:web",
     "build:web": "tsc && vite build",
     "build:site": "node scripts/build-site.mjs",
+    "gallery": "node tools/embed-gallery/build.mjs && node tools/embed-gallery/serve.mjs",
     "size:audit": "node scripts/size-audit.mjs",
     "build": "node scripts/version.mjs tauri build && npm run size:audit",
     "check:leaderboard": "node --test scripts/leaderboard.test.mjs scripts/leaderboard-chart.test.mjs scripts/leaderboard-activity.test.mjs",
@@ -38,12 +39,12 @@
     "react-dom": "^19.2.7"
   },
   "devDependencies": {
+    "@napi-rs/canvas": "^1.2.1",
     "@resvg/resvg-js": "^2.6.2",
     "@tauri-apps/cli": "^2.12.4",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.3",
-    "satori": "^0.12.2",
     "typescript": "^5.8.0",
     "vite": "^8.0.16"
   }

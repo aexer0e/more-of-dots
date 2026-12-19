@@ -978,7 +978,7 @@ function setReplayShareState(replay: ReplayBrowserItem, state: "busy" | "copied"
 
 // What the shared replay's link preview shows: one name per side, its length,
 // version, and the card's full-size map picture.
-async function replayCardDetails(replay: ReplayBrowserItem): Promise<CardDetails> {
+async function replayCardDetails(replay: ReplayBrowserItem, bytes?: Uint8Array): Promise<CardDetails> {
   const sides = new Map<number, string[]>();
   [...replay.players]
     .sort((a, b) => a.teamIndex - b.teamIndex)
@@ -993,6 +993,7 @@ async function replayCardDetails(replay: ReplayBrowserItem): Promise<CardDetails
     frames: replay.durationSeconds * 30,
     version: replay.version ?? null,
     picture,
+    replay: bytes ?? await invoke<string>("read_replay_file", { filePath: replay.filePath }).then(base64ToBytes),
     troops: await replayTroopSides(replay),
   };
 }
@@ -1016,16 +1017,24 @@ async function shareBrowserReplay(replay: ReplayBrowserItem, card: HTMLElement |
   const known = replayShareId(replay);
   const sharedBefore = known !== null && isShared(known);
   if (!sharedBefore) setReplayShareState(replay, "busy");
+  let recording: Uint8Array<ArrayBuffer> | undefined;
   const id = sharedBefore
     ? Promise.resolve(known)
     : invoke<string>("read_replay_file", { filePath: replay.filePath })
-        .then((data) => uploadReplay(base64ToBytes(data)))
+        .then((data) => {
+          recording = base64ToBytes(data);
+          return uploadReplay(recording);
+        })
         .then((id) => {
           browserSharedIds.set(replay.filePath, id);
           return id;
         });
   try {
-    await copyText(id.then(shareLink));
+    // Have the preview ready for chat apps when the link is pasted.
+    await copyText(id.then(async value => {
+      await addCard(value, () => replayCardDetails(replay, recording));
+      return shareLink(value);
+    }));
     setReplayShareState(replay, "copied");
     window.setTimeout(() => whenCardLeft(card, () => {
       if (browserShareStates.get(replay.filePath)?.state === "copied") setReplayShareState(replay, null);
@@ -1035,7 +1044,6 @@ async function shareBrowserReplay(replay: ReplayBrowserItem, card: HTMLElement |
     const message = failed ? (failed instanceof Error ? failed.message : String(failed)) : "Could not copy the link.";
     setReplayShareState(replay, "failed", message);
   }
-  void id.then((value) => addCard(value, () => replayCardDetails(replay)), () => {});
 }
 
 // Runs once the pointer and keyboard focus have left the card, so its bubble stays while in use.

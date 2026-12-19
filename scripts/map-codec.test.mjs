@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { battlefieldPlan, replayLayout } from '../src/shared/battlefield.js';
 import { registerHooks } from 'node:module';
 import { existsSync } from 'node:fs';
 
@@ -87,4 +88,33 @@ test('starting territory splits between teams and cities take the nearest unit',
   const owner = (x, y) => territory.owners[x * territory.height + y];
   assert.equal(owner(10, 45), 0);
   assert.equal(owner(150, 45), 1);
+});
+
+test('thumbnails and cards draw the same battlefield and omit allied fronts', () => {
+  const map = { ...raw, infantry: [[[150, 300]], [[1450, 300]]], tanks: [[[200, 500]], []],
+    cities: [[300,400],[1300,400]], capitals: [0,1], bridges: [[[650,200],[780,200]]] };
+  const plan = battlefieldPlan(map, 960, 'classic', 640);
+  assert.deepEqual([plan.w, plan.h], [1600,900]);
+  assert.deepEqual(plan.bridges, map.bridges);
+  assert.deepEqual(plan.cities, map.cities);
+  assert.equal(plan.fronts.length, 1);
+  assert.equal(plan.icons.filter(i => i.name === 'capital').length, 2);
+  assert.ok(plan.icons.some(i => i.name === 'blue_tank_100' && i.x === 200 && i.y === 500));
+  assert.deepEqual(battlefieldPlan(map, 960, 'classic', 1200, [0,1]).fronts, plan.fronts);
+  assert.deepEqual(battlefieldPlan(map, 960, 'classic', 1200, [0,0]).fronts, []);
+  const stored = { data: map, width: 960, height: 540, teamCount: 2 };
+  assert.deepEqual(battlefieldPlan(mapDataForStorage(cloneStoredMapRecord(stored)), 960, 'classic', 640).fronts, plan.fronts);
+});
+
+test('link previews use recorded Blitz armies, named Geo maps and the right deployment profile', () => {
+  const catalog = {7: {classic:raw}}, geo = {yellow_sea:raw};
+  const blitz = {path:'assets/fahero_maps/map7.png', infantry:[[[120,80]], [[1450,100]]]};
+  assert.equal(replayLayout({map:blitz, mode:'blitz'}, catalog, geo), blitz);
+  assert.equal(replayLayout({map:7, mode:'blitz'}, catalog, geo), null);
+  assert.equal(replayLayout({map:7, mode:'2v2'}, catalog, geo), raw);
+  assert.equal(replayLayout({map:'Assets/geo_maps/Yellow_Sea.png'}, catalog, geo), raw);
+  assert.equal(replayLayout({custom_map:raw}, catalog, geo), raw);
+  assert.equal(replayLayout({map:'missing'}, catalog, geo), null);
+  const experiment = battlefieldPlan(raw, 960, 'experiment', 640);
+  assert.equal(experiment.icons.filter(i => i.name === 'blue_motorised_100').length, 1);
 });

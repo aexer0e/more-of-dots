@@ -5,7 +5,7 @@
 // 1 / (1 + d²)² to the side of its nearest unit within 90, and the strongest side
 // holds a cell (the later side on a tie).
 
-import { drawMiniDot, usesDots } from "../shared/unit-art.js";
+import { drawMiniDot, usesDots, startingSprite } from "../shared/unit-art.js";
 import { sidePalette } from "../shared/sides.js";
 
 const WIDTH = 240;
@@ -13,6 +13,7 @@ const COLORS = sidePalette(["#1e3cff", "#ff1e1e", "#9c00bb", "#ff8c1e"]);
 const CELL = 20;
 
 const cache = new Map();
+const tanks = new Map();
 
 function image(src) {
   return new Promise((resolve, reject) => {
@@ -64,7 +65,7 @@ export function mapThumbnail(map, base) {
   if (!cache.has(map.id))
     cache.set(
       map.id,
-      image(new URL(`maps/${map.path}`, base).href).then((picture) => {
+      image(new URL(`maps/${map.path}`, base).href).then(async (picture) => {
         // The game shows a 960-pixel picture on a 1600x900 battlefield, the free-for-all
         // maps' 3840-pixel pictures at their own size, and any other on 1920x1080.
         const size = picture.naturalWidth === 960 ? [1600, 900] : picture.naturalWidth >= 3840 ? [picture.naturalWidth, picture.naturalHeight] : [1920, 1080],
@@ -104,11 +105,21 @@ export function mapThumbnail(map, base) {
         }
         const outlined = usesDots(layout.infantry.length);
         for (let side = 0; side < layout.infantry.length; side++) {
+          let tank;
+          if (layout.tanks?.[side]?.length) {
+            const url = new URL('player-assets/' + startingSprite(layout.infantry.length, side, 'tank') + '.png', base).href;
+            if (!tanks.has(url)) tanks.set(url, image(url));
+            tank = await tanks.get(url);
+          }
           context.fillStyle = COLORS[side];
           for (const list of [layout.infantry, layout.tanks])
             for (const [x, y] of list?.[side] || []) {
-              if (outlined || list === layout.tanks) {
-                drawMiniDot(context, side, x * k, y * k, list === layout.tanks);
+              if (list === layout.tanks) {
+                context.drawImage(tank, x * k - 3.5, y * k - 3.5, 7, 7);
+                continue;
+              }
+              if (outlined) {
+                drawMiniDot(context, side, x * k, y * k, false);
                 continue;
               }
               context.beginPath();

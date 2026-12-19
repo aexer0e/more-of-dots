@@ -153,7 +153,7 @@
   min-width: 100%;
   aspect-ratio: 16/9;
   transform: translateX(-50%);
-}.map-editor-scope .map-thumb-terrain, .map-editor-scope .map-thumb-shade, .map-editor-scope .map-thumb-overlay{
+}.map-editor-scope .map-thumb-terrain, .map-editor-scope .map-thumb-shade{
   position: absolute;
   inset: 0;
 }.map-editor-scope .map-thumb-terrain{
@@ -163,13 +163,6 @@
   object-fit: fill;
 }.map-editor-scope .map-thumb-shade{
   background: rgba(4, 8, 10, 0.08);
-}.map-editor-scope .map-thumb-overlay{
-  pointer-events: none;
-}.map-editor-scope .map-thumb-sprite{
-  position: absolute;
-  display: block;
-  transform: translate(-50%, -50%);
-  object-fit: contain;
 }.map-editor-scope .map-mode-pill{
   position: absolute; left: 10px; bottom: 10px;
   padding: 4px 10px; font-size: 0.72rem; font-weight: 600;

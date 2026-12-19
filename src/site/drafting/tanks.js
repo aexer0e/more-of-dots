@@ -1,16 +1,8 @@
 import { SIDE_NAMES } from "../../shared/sides.js";
-import { startingSprite, unitDiameter } from "../../shared/unit-art.js";
+import { startingSprite } from "../../shared/unit-art.js";
 
-// Drafting shows the starting deployment. Use the full-health tank artwork
-// in every colour, including the six outside Play's regular sprite set.
-export const tankNames = SIDE_NAMES.map((colour) => `${colour}_tank_100`);
-const replacements = new Map(tankNames.map((name, side) => [startingSprite(SIDE_NAMES.length, side, "tank"), name]));
-const diameter = unitDiameter("tank", false);
-
-export function draftImage(draw) {
-  const name = replacements.get(draw.name);
-  return name ? { ...draw, name, size: [diameter, diameter] } : draw;
-}
+// The map picker uses the same full-health tanks as Play and the editor.
+export const tankNames = SIDE_NAMES.map((_, side) => startingSprite(SIDE_NAMES.length, side, "tank"));
 
 const images = new Map();
 export function tankImage(name) {

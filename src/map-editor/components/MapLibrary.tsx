@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { CANVAS_HEIGHT, CANVAS_WIDTH, CAPITAL_SIZE, CITY_SIZE, SPRITE_SIZE, TEAM_COUNTS, teamColorForIndex } from '../lib/constants';
+import { CANVAS_HEIGHT, CANVAS_WIDTH, TEAM_COUNTS } from '../lib/constants';
 import type { StoredMap } from '../lib/types';
-import { startingSprite, usesDots } from '../../shared/unit-art.js';
-import { spriteAssets, uiAssets } from '../lib/assets';
+import { drawMapPreview } from '../lib/mapPreview';
+import { mapDataForStorage } from '../lib/mapCodec';
+import { uiAssets } from '../lib/assets';
 
 interface MapLibraryProps {
   maps: StoredMap[];
@@ -88,93 +89,41 @@ function MapName({ map, disabled, editRequest, onRename }: { map: StoredMap; dis
   );
 }
 
-function thumbnailCoordinateX(map: StoredMap, x: number) {
-  return Math.max(0, Math.min(map.width || CANVAS_WIDTH, x));
-}
-
-function thumbnailCoordinateY(map: StoredMap, y: number) {
-  return Math.max(0, Math.min(map.height || CANVAS_HEIGHT, y));
-}
-
-function thumbnailPercentX(map: StoredMap, x: number) {
-  return (thumbnailCoordinateX(map, x) / (map.width || CANVAS_WIDTH)) * 100;
-}
-
-function thumbnailPercentY(map: StoredMap, y: number) {
-  return (thumbnailCoordinateY(map, y) / (map.height || CANVAS_HEIGHT)) * 100;
-}
-
-function thumbnailPercentWidth(map: StoredMap, size: number) {
-  return (size / (map.width || CANVAS_WIDTH)) * 100;
-}
-
-function thumbnailPercentHeight(map: StoredMap, size: number) {
-  return (size / (map.height || CANVAS_HEIGHT)) * 100;
-}
-
-function thumbnailIconSize(map: StoredMap, size: number) {
-  const scale = Math.max(1, Math.min((map.width || CANVAS_WIDTH) / 960, (map.height || CANVAS_HEIGHT) / 540));
-  return Math.round(size * scale);
-}
-
 function MapThumbnail({ map }: { map: StoredMap }) {
-  const outlined = usesDots(map.teamCount);
-  const terrainSource = map.data.map_surface ? `data:image/png;base64,${map.data.map_surface}` : uiAssets.logo;
-  const capitalIndexes = new Set(map.data.capitals);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const target = canvas.current;
+    if (!target) return;
+    target.getContext('2d')?.clearRect(0, 0, target.width, target.height);
+    if (!map.data.map_surface || map.status === 'invalid') return;
+    let cancelled = false;
+    // Wait for the card to approach the viewport before computing its territory.
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      const buffer = document.createElement('canvas');
+      buffer.width = target.width;
+      buffer.height = target.height;
+      drawMapPreview(buffer, { data: mapDataForStorage(map), width: map.width, height: map.height }, import.meta.env.BASE_URL)
+        .then(() => {
+          if (!cancelled) target.getContext('2d')?.drawImage(buffer, 0, 0);
+        })
+        .catch(() => { /* The original terrain remains visible for unreadable maps. */ });
+    }, { rootMargin: '240px' });
+    observer.observe(target);
+    return () => { cancelled = true; observer.disconnect(); };
+  }, [map]);
+  const terrainSource = map.data.map_surface ? 'data:image/png;base64,' + map.data.map_surface : uiAssets.logo;
   const aspectRatio = (map.width || CANVAS_WIDTH) / (map.height || CANVAS_HEIGHT);
-
   return (
     <span className="map-thumb-frame">
       <span className="map-thumb-stage" style={{
-        width: `${Math.min(1, aspectRatio / (16 / 9)) * 100}%`,
-        height: `${Math.min(1, (16 / 9) / aspectRatio) * 100}%`,
+        width: Math.min(1, aspectRatio / (16 / 9)) * 100 + '%',
+        height: Math.min(1, (16 / 9) / aspectRatio) * 100 + '%',
       }}>
-        <img alt={`${map.name} preview`} className="map-thumb-terrain" draggable={false} src={terrainSource} />
+        <img alt={map.name + ' preview'} className="map-thumb-terrain" loading="lazy" draggable={false} src={terrainSource} />
+        <canvas ref={canvas} width={640} height={360} aria-hidden="true" className="map-thumb-terrain" />
         <span aria-hidden="true" className="map-thumb-shade" />
-        <span aria-hidden="true" className="map-thumb-overlay">
-          {(['infantry', 'tanks'] as const).map((kind) => map.data[kind].flatMap((team, side) => {
-            const type = kind === 'tanks' ? 'tank' : 'infantry';
-            const sprite = outlined
-              ? `${import.meta.env.BASE_URL}player-assets/${startingSprite(map.teamCount, side, type)}.png`
-              : spriteAssets[teamColorForIndex(side)][type];
-            const size = thumbnailIconSize(map, SPRITE_SIZE + (type === 'tank' ? 4 : 0));
-            return team.map(([x, y], unitIndex) => (
-              <img
-                alt=""
-                className="map-thumb-sprite"
-                draggable={false}
-                key={`${type}-${side}-${unitIndex}`}
-                src={sprite}
-                style={{
-                  height: `${thumbnailPercentHeight(map, size)}%`,
-                  left: `${thumbnailPercentX(map, x)}%`,
-                  top: `${thumbnailPercentY(map, y)}%`,
-                  width: `${thumbnailPercentWidth(map, size)}%`,
-                }}
-              />
-            ));
-          }))}
-          {map.data.cities.map(([x, y], cityIndex) => {
-            const isCapital = capitalIndexes.has(cityIndex);
-            const size = thumbnailIconSize(map, isCapital ? CAPITAL_SIZE : CITY_SIZE);
-
-            return (
-              <img
-                alt=""
-                className="map-thumb-sprite"
-                draggable={false}
-                key={`city-${cityIndex}`}
-                src={isCapital ? uiAssets.capital : uiAssets.city}
-                style={{
-                  height: `${thumbnailPercentHeight(map, size)}%`,
-                  left: `${thumbnailPercentX(map, x)}%`,
-                  top: `${thumbnailPercentY(map, y)}%`,
-                  width: `${thumbnailPercentWidth(map, size)}%`,
-                }}
-              />
-            );
-          })}
-        </span>
       </span>
     </span>
   );

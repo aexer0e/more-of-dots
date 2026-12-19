@@ -260,11 +260,17 @@ impl MapStore {
         self.read(&Self::game_id(&target))
     }
 
-    /// A new empty map: 960 x 540 terrain, or 1920 x 1080 when `large`. It has
-    /// no file: a map without units cannot be loaded by the game, so the first
-    /// save that passes the check creates the file.
-    pub fn create(&self, name: &str, teams: usize, large: bool) -> Result<GameMapRecord, String> {
-        let (width, height) = if large { (1920, 1080) } else { (960, 540) };
+    /// A new empty map with a terrain `width` pixels wide: 960 x 540, 1920 x 1080
+    /// or the large free-for-all size, 3840 x 2160. It has no file: a map without
+    /// units cannot be loaded by the game, so the first save that passes the check
+    /// creates the file.
+    pub fn create(&self, name: &str, teams: usize, width: u32) -> Result<GameMapRecord, String> {
+        let (width, height) = match width {
+            960 => (960, 540),
+            1920 => (1920, 1080),
+            3840 => (3840, 2160),
+            _ => return Err(format!("A new map is 960, 1920 or 3840 pixels wide, not {width}.")),
+        };
         let data = blank_game_map_value(teams, width, height)?;
         let file_name = self.free_file_name(name);
         Ok(Self::unsaved_record(&file_name, data))
@@ -536,7 +542,7 @@ mod tests {
     #[test]
     fn new_maps_have_no_file_until_a_valid_save() {
         let (_root, store) = store();
-        let new = store.create("Island war", 2, false).unwrap();
+        let new = store.create("Island war", 2, 960).unwrap();
         assert_eq!((new.status.as_str(), new.file_name.as_str()), ("unsaved", "Island war.txt"));
         assert!(new.id.starts_with("new:"));
         assert_eq!(game_files(&store), 0);
@@ -547,9 +553,12 @@ mod tests {
         assert_eq!(saved.status, "published");
         assert!(saved.id.starts_with("game:") && saved.file_path.ends_with("Island war.txt"));
         assert_eq!(read_gzip_json_file(Path::new(&saved.file_path)).unwrap(), playable());
-        let large = store.create("Island war", 3, true).unwrap();
+        let large = store.create("Island war", 3, 1920).unwrap();
         assert_eq!(large.file_name, "Island war 2.txt");
         assert_eq!((large.width, large.height, large.team_count), (1920, 1080, 3));
+        let ffa = store.create("Island war", 10, 3840).unwrap();
+        assert_eq!((ffa.width, ffa.height, ffa.team_count), (3840, 2160, 10));
+        assert!(store.create("Island war", 2, 1000).is_err());
     }
 
     #[test]
@@ -558,7 +567,7 @@ mod tests {
         let mut ten = default_game_map_value(10).unwrap();
         assert_eq!(ten["infantry"].as_array().unwrap().len(), 10);
         ten["infantry"] = json!((0..10).map(|i| json!([[100 + 100 * i, 100]])).collect::<Vec<_>>());
-        let saved = store.save(&store.create("ten", 10, false).unwrap().id, ten.clone()).unwrap();
+        let saved = store.save(&store.create("ten", 10, 960).unwrap().id, ten.clone()).unwrap();
         assert_eq!(saved.team_count, 10);
         let mut eleven = ten;
         eleven["infantry"].as_array_mut().unwrap().push(json!([[50, 50]]));
@@ -570,7 +579,7 @@ mod tests {
     fn saving_without_a_game_installation_fails_cleanly() {
         let root = tempfile::tempdir().unwrap();
         let store = MapStore::new(root.path().join("drafts"), vec![]).unwrap();
-        let new = store.create("offline", 2, false).unwrap();
+        let new = store.create("offline", 2, 960).unwrap();
         assert!(store.save(&new.id, playable()).unwrap_err().contains("map folder was not found"));
         assert!(store.list().unwrap().is_empty());
     }
@@ -578,7 +587,7 @@ mod tests {
     #[test]
     fn invalid_edits_never_replace_the_game_file() {
         let (_root, store) = store();
-        let saved = store.save(&store.create("test", 2, false).unwrap().id, playable()).unwrap();
+        let saved = store.save(&store.create("test", 2, 960).unwrap().id, playable()).unwrap();
         let path = PathBuf::from(&saved.file_path);
         let bytes = fs::read(&path).unwrap();
         let mut incomplete = playable();
@@ -720,7 +729,7 @@ mod tests {
         assert!(store.delete(&[id.clone()]).is_err());
         assert!(store.save(&id, playable()).is_err());
         // A new map never takes the name of a map that appeared after it was made.
-        let new = store.create("test", 2, false).unwrap();
+        let new = store.create("test", 2, 960).unwrap();
         let taken = store.game_dirs[0].join(&new.file_name);
         fs::write(&taken, b"another map").unwrap();
         let saved = store.save(&new.id, playable()).unwrap();
@@ -732,7 +741,7 @@ mod tests {
     #[test]
     fn renaming_moves_game_files_and_names_new_maps() {
         let (_root, store) = store();
-        let new = store.create("test", 2, false).unwrap();
+        let new = store.create("test", 2, 960).unwrap();
         let renamed = store.rename(&new.id, "  Coast / line  ", Some(new.data.clone())).unwrap();
         assert_eq!((renamed.id.as_str(), renamed.name.as_str()), ("new:Coast line.txt", "Coast line"));
         assert_eq!(game_files(&store), 0);
@@ -748,7 +757,7 @@ mod tests {
         store.import("Other", playable()).unwrap();
         assert!(store.rename(&moved.id, "other", None).unwrap_err().contains("already exists"));
         assert!(store.rename(&moved.id, "  ///  ", None).is_err());
-        assert!(store.rename(&store.create("x", 2, false).unwrap().id, "Other", Some(playable())).is_err());
+        assert!(store.rename(&store.create("x", 2, 960).unwrap().id, "Other", Some(playable())).is_err());
         assert_eq!(store.list().unwrap().len(), 2);
     }
 

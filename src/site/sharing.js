@@ -153,17 +153,19 @@ function officialMap(ref, maps) {
 }
 // Maps are told apart as More of Dots tells them apart: an official map by its image,
 // whichever way a replay names it, and a custom map by the SHA-256 of its image. A
-// replay's key (library.js, share/src/listing.js) is "vanilla:<image or number>" or
-// "custom:<hash>"; its identity names an official map by the image it resolves to.
+// replay's key (library.js, share/src/listing.js) is "vanilla:<image or number>",
+// "custom:<hash>" or, for a Nations map, "nations:<cell on the world map>" (src/shared/
+// nations.js); its identity names an official map by the image it resolves to.
 export function mapIdentity(key, maps) {
   if (!key) return null;
   if (!key.startsWith("vanilla:")) return mapGroup(key);
   const file = officialMap(key.slice(8), maps);
   return file ? `vanilla:${file}` : key;
 }
-/// A map's label: "Fahero 12", or "#" and the start of a custom map's hash.
+/// A map's label: "Fahero 12", "Nations F15", or "#" and the start of a custom map's hash.
 export function mapLabel(key, maps) {
   if (key?.startsWith("custom:")) return mapCodeLabel(key, `#${key.slice(7, 17)}`);
+  if (key?.startsWith("nations:")) return `Nations ${key.slice(8)}`;
   return (key && mapName(key.slice(8), maps)) ?? "Unknown map";
 }
 /// The keys replays can give the map of this identity.

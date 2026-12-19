@@ -396,7 +396,8 @@ const ffaChecked = (selected) => {
   return chosen === FFA_TYPES.length ? "true" : chosen ? "mixed" : "false";
 };
 const modeChecked = (selected, value) => (value === "FFA" ? ffaChecked(selected) : String(selected.has(value)));
-const MAP_KINDS = [["vanilla", "Vanilla"], ["custom", "Custom"]];
+const MAP_KINDS = [["vanilla", "Vanilla"], ["custom", "Custom"], ["nations", "Nations"]];
+const kindLabel = (kind) => MAP_KINDS.find(([value]) => value === kind)?.[1] ?? "Vanilla";
 // `min` and `max` are lengths in seconds; `max` is null when the longest replay is
 // allowed. `bound` is the length filter's end, from the longest replay listed.
 // `player` and `map` are the player and the map chosen from the search's suggestions or
@@ -412,7 +413,7 @@ const perPage = 8,
 // Lengths on the slider as More of Dots writes them: 05:00.
 const padded = (seconds) => `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 const boundOf = (frames) => Math.max(60, Math.ceil((frames || 0) / 1800) * 60);
-const kindOf = (record) => (record.custom ? "custom" : "vanilla");
+const kindOf = (record) => record.kind ?? (record.custom ? "custom" : "vanilla");
 const isFiltered = (state) => narrows(state.modes, MATCH_TYPES.length) || narrows(state.maps, MAP_KINDS.length) || state.min > 0 || state.max !== null;
 
 function summary(selected, options) {
@@ -614,7 +615,7 @@ function localSuggestions(query,list,maps,state) {
     const id = mapIdentity(r.mapKey, maps);
     const name = mapLabelOf(r, maps);
     if (!id || !keepLocal(state,r, "map") || !name.toLowerCase().includes(text)) continue;
-    const item = places.get(id) ?? { kind: "map", id, name, count: 0, latest: 0, picture: r.custom ? r.thumb : identityPicture(id, maps), detail: r.custom ? "Custom" : "Vanilla" };
+    const item = places.get(id) ?? { kind: "map", id, name, count: 0, latest: 0, picture: r.custom ? r.thumb : identityPicture(id, maps), detail: kindLabel(kindOf(r)) };
     item.count++;
     item.latest = Math.max(item.latest, r.added);
     places.set(id, item);
@@ -637,8 +638,8 @@ async function suggestAll(query) {
   const places = new Map();
   for (const m of data.maps) {
     const id = mapIdentity(m.key, maps);
-    const custom = m.key.startsWith("custom:");
-    const item = places.get(id) ?? { kind: "map", id, name: mapLabel(m.key, maps), count: 0, latest: 0, picture: identityPicture(id, maps), detail: custom ? "Custom" : "Vanilla" };
+    const kind = m.key.startsWith("nations:") ? "nations" : m.key.startsWith("custom:") ? "custom" : "vanilla";
+    const item = places.get(id) ?? { kind: "map", id, name: mapLabel(m.key, maps), count: 0, latest: 0, picture: identityPicture(id, maps), detail: kindLabel(kind) };
     item.count += m.count;
     item.latest = Math.max(item.latest, m.latest);
     places.set(id, item);
@@ -978,8 +979,8 @@ async function renderMine() {
   const element = $("#mine");
   if (!element) return;
   let list = await listReplays().catch(() => []);
-  // Early 1.5.2 imports were classified by team size, including Blitz games.
-  const older = list.filter((r) => !("mapKey" in r) || (r.version === "1.5.2" && !r.blitzChecked));
+  // Refresh old map metadata and recheck early 1.5.2 imports classified by team size.
+  const older = list.filter((r) => !("mapKey" in r) || !("kind" in r) || (r.version === "1.5.2" && !r.blitzChecked));
   if (older.length) {
     const refreshed = await Promise.all(older.map((r) => refreshDetails(r).catch(() => r)));
     list = list.filter((r) => !older.includes(r)).concat(refreshed);
@@ -1449,7 +1450,7 @@ async function showDraftReplays(matches,games) {
   const records = await Promise.all(games.map(async game => {
     const file = await matches.summary(game).catch(() => null);
     const custom = !game.map.startsWith("vanilla:");
-    return {game,file,custom,
+    return {game,file,custom,kind:game.map.startsWith("nations:") ? "nations" : custom ? "custom" : "vanilla",
       name:file?.name ?? "", thumb:file?.thumb || matches.picture(game) || identityPicture(game.map,maps),
       draftLabel:game.label, added:game.saved, mapKey:game.map, frames:file?.frames || 0,
       players:game.players.map(p=>p.name), mode:matches.draftMode(game.players)};

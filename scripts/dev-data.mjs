@@ -6,6 +6,7 @@ import { gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { readInstalledMaps } from './installed-maps.mjs';
+import { isNationsGame } from '../src/shared/nations.js';
 
 export const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const dataDir = path.join(project, 'build', 'dev-data');
@@ -144,7 +145,7 @@ export async function seedExamples() {
       const png = await mapImage(raw);
       const vanilla = await catalog.isVanilla(raw);
       const mapIdentity = await catalog.identity(raw);
-      replays.push({ ...mapIdentity, fileName: file.name, filePath: '/__examples/replays/' + file.name, hash: hash(bytes), version: raw.version, mode: raw.mode ?? null, teamSize: Math.max(1, ...(raw.player_usernames ?? []).map(side => Array.isArray(side) ? side.length : 1)), players: players.map((p) => ({ ...p, winner: winner === p.teamIndex })).sort((a, b) => Number(b.teamIndex === perspective) - Number(a.teamIndex === perspective) || Number(b.name === identity) - Number(a.name === identity)), draw: raw.result === 0.5, length: `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`, durationSeconds: seconds, modified: Math.floor(file.modified / 1000), eventLabel: vanilla ? null : 'Custom', thumbnailDataUrl: png ? await image(png) : null });
+      replays.push({ ...mapIdentity, fileName: file.name, filePath: '/__examples/replays/' + file.name, hash: hash(bytes), version: raw.version, mode: raw.mode ?? null, teamSize: Math.max(1, ...(raw.player_usernames ?? []).map(side => Array.isArray(side) ? side.length : 1)), players: players.map((p) => ({ ...p, winner: winner === p.teamIndex })).sort((a, b) => Number(b.teamIndex === perspective) - Number(a.teamIndex === perspective) || Number(b.name === identity) - Number(a.name === identity)), draw: raw.result === 0.5, length: `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`, durationSeconds: seconds, modified: Math.floor(file.modified / 1000), eventLabel: vanilla ? null : isNationsGame(raw.mode, raw.custom_map && typeof raw.custom_map === 'object' ? raw.custom_map : raw.map) ? 'Nations' : 'Custom', thumbnailDataUrl: png ? await image(png) : null });
       // Recent replay layouts include the new maps for editor testing. Experiment layouts list
       // shock units apart; the editor puts them back among the infantry, as the game stores them.
       if (png && typeof raw.map === 'object' && maps.length < 12) {

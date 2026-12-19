@@ -2,15 +2,16 @@
 //   GET /replays?sort=&modes=&maps=&player=&map=&q=&refs=&min=&max=&offset=&limit=
 //     sort    newest (the default), oldest, shortest or longest
 //     modes   match formats to show, comma separated (1v1,2v2,3P to 10P,Blitz,Experiment,Avalanche); all when left out
-//     maps    vanilla, custom or both; both when left out
+//     maps    vanilla, custom, nations or several, comma separated; all when left out
 //     player  one player's replays, by exact name in any case
 //     map     one map's replays, by its keys, comma separated (an official map can be
 //             named by its image or by its number, which gives it more than one key)
-//     q       text a player's name contains; "#" and hex digits match a custom map's key
+//     q       text a player's name contains; "#" and hex digits match a custom map's key,
+//             "Nations F15", "F15" or "Nations F" Nations maps by cell or column, "nations" all of them
 //     refs    official maps whose names the text matches, comma separated: the site knows
 //             the maps' names, this worker only the images they are kept in
 //     min, max  length in seconds
-//   → { total, replays: [...], modes: { <format>: count }, maps: { vanilla, custom }, longest }
+//   → { total, replays: [...], modes: { <format>: count }, maps: { vanilla, custom, nations }, longest }
 //   `modes` counts the replays each format would show with the other filters, and
 //   `maps` each kind of map; `longest` is the longest replay in frames, for the length filter.
 //   GET /replays/suggest?q=&refs=&(the same filters)
@@ -18,6 +19,8 @@
 //   the players whose names contain the text and the maps it names, for the search's suggestions.
 //   GET /replays/<id>/thumb  → the custom map's picture (PNG)
 //   PUT /replays/<id>/troops → keeps the lines of its card (troopsOf)
+// The custom column is the kind of map: 0 an official map, 1 a custom map, 2 a Nations
+// map, which is named by its cell on the world map (src/shared/nations.js).
 // Each replay is described once (columns mode, custom, map, map_key and thumb) when it
 // is shared. Replays shared before then are described by scripts/describe.mjs, or a few
 // at a time as the list is read. Each replay's players and the totals of every player
@@ -25,8 +28,11 @@
 // other filters read only those totals.
 import { details, fromBase64, replayText } from "./replay.js";
 import { MAX_SIDES } from "../../src/shared/sides.js";
+import { nationCell, nationsKey, nationsKeyPrefix } from "../../src/shared/nations.js";
 
 export const MATCH_TYPES = ["1v1", "2v2", ...Array.from({ length: MAX_SIDES - 2 }, (_, i) => `${i + 3}P`), "Blitz", "Experiment", "Avalanche"];
+/// The kinds of map, by their value in the custom column.
+export const MAP_KINDS = ["vanilla", "custom", "nations"];
 const MAX_THUMB = 768 << 10;
 const MAX_PAGE = 48;
 const MAX_KEYS = 200;
@@ -44,7 +50,7 @@ export const vanillaKey = (ref) => `vanilla:${String(ref).replaceAll("\\", "/").
 
 /// The columns a replay's details fill.
 export async function columns(text) {
-  const { players, frames, version, mode, custom, mapRef, surface } = details(text ?? "");
+  const { players, frames, version, mode, custom, nations, saysNations, mapRef, surface } = details(text ?? "");
   let image = null;
   if (surface) {
     try {
@@ -53,10 +59,15 @@ export async function columns(text) {
       image = null;
     }
   }
-  // A custom map is known by its image, as More of Dots knows it: the SHA-256 of its PNG bytes.
-  const mapKey = image ? `custom:${hex(new Uint8Array(await crypto.subtle.digest("SHA-256", image)))}` : mapRef ? vanillaKey(mapRef) : null;
+  // A custom map is known by its image, as More of Dots knows it: the SHA-256 of its PNG
+  // bytes; a Nations map by its cell on the world map, when it can be placed (a replay
+  // that does not say it is one needs a close fit).
+  const cell = image && nations ? await nationCell(image, saysNations).catch(() => null) : null;
+  const mapKey = cell ? nationsKey(cell)
+    : image ? `custom:${hex(new Uint8Array(await crypto.subtle.digest("SHA-256", image)))}` : mapRef ? vanillaKey(mapRef) : null;
   const thumb = image && image.length <= MAX_THUMB ? image : null;
-  return { players: JSON.stringify(players), frames, version, mode, custom: custom ? 1 : 0, map: mapRef, mapKey, thumb };
+  const kind = custom ? (nations ? 2 : 1) : 0;
+  return { players: JSON.stringify(players), frames, version, mode, custom: kind, map: mapRef, mapKey, thumb };
 }
 
 /// Reads a stored replay again and fills in its details.
@@ -112,19 +123,28 @@ function filtersOf(params) {
   const hash = /^#([0-9a-f]{4,64})$/i.exec(query)?.[1]?.toLowerCase() ?? null;
   return {
     modes: listOf(params.get("modes"), MATCH_TYPES),
-    maps: listOf(params.get("maps"), ["vanilla", "custom"]),
+    maps: listOf(params.get("maps"), MAP_KINDS),
     player: playerKey(params.get("player") ?? "").slice(0, 64) || null,
     map: keysOf(params.get("map"), MAX_KEYS),
     query,
     hash,
+    // "Nations F15" or "F15" names a Nations map's cell, "Nations F" its column, and
+    // "nat" up to "nations" every Nations map.
+    nations: nationsKeyPrefix(query),
     named: keysOf(params.get("refs")?.toLowerCase(), MAX_KEYS).map(ref => /^custom:[0-9a-f]{64}$/.test(ref) ? ref : vanillaKey(ref)),
     min: seconds(params.get("min")),
     max: seconds(params.get("max")),
   };
 }
+/// The condition on map_key the text sets for Nations maps, if any.
+function nationsConditions(f, values) {
+  if (!f.nations) return [];
+  values.push(`${f.nations}%`);
+  return ["map_key LIKE ?"];
+}
 /// Whether only the text is set, so the kept totals answer for every other filter.
 const unfiltered = (f, kind) =>
-  f.modes.length === MATCH_TYPES.length && f.maps.length === 2 && f.min === null && f.max === null
+  f.modes.length === MATCH_TYPES.length && f.maps.length === MAP_KINDS.length && f.min === null && f.max === null
   && (kind === "player" || f.player === null) && (kind === "map" || !f.map.length);
 
 /// The conditions of a list, leaving out one filter when asked: a format, a kind of
@@ -136,9 +156,9 @@ function conditions(f, omit) {
     where.push(f.modes.length ? `mode IN (${marks(f.modes)})` : "0");
     values.push(...f.modes);
   }
-  if (omit !== "maps" && f.maps.length < 2) {
-    where.push(f.maps.length ? "custom = ?" : "0");
-    if (f.maps.length) values.push(f.maps[0] === "custom" ? 1 : 0);
+  if (omit !== "maps" && f.maps.length < MAP_KINDS.length) {
+    where.push(f.maps.length ? `custom IN (${marks(f.maps)})` : "0");
+    values.push(...f.maps.map((kind) => MAP_KINDS.indexOf(kind)));
   }
   if (omit !== "player" && f.player !== null) {
     where.push("replays.id IN (SELECT id FROM replay_players WHERE name_key = ?)");
@@ -160,6 +180,7 @@ function conditions(f, omit) {
       either.push("map_key LIKE ?");
       values.push(`custom:${f.hash}%`);
     }
+    either.push(...nationsConditions(f, values));
     where.push(either.length > 1 ? `(${either.join(" OR ")})` : either[0]);
   }
   if (f.min !== null) {
@@ -201,17 +222,16 @@ export async function list(env, ctx, params) {
       created: row.created,
       size: row.size,
       mode: row.mode,
-      custom: row.custom === 1,
+      // Custom and Nations maps both show their own picture.
+      custom: row.custom === 1 || row.custom === 2,
+      kind: MAP_KINDS[row.custom] ?? "vanilla",
       map: row.map,
       mapKey: row.map_key,
       thumb: row.thumb === 1,
       troops: parsed(row.troops, null),
     })),
     modes: Object.fromEntries(modes.results.filter((row) => row.mode !== null).map((row) => [row.mode, row.n])),
-    maps: {
-      vanilla: maps.results.find((row) => row.custom === 0)?.n ?? 0,
-      custom: maps.results.find((row) => row.custom === 1)?.n ?? 0,
-    },
+    maps: Object.fromEntries(MAP_KINDS.map((kind, value) => [kind, maps.results.find((row) => row.custom === value)?.n ?? 0])),
     longest: longest.results[0]?.frames ?? 0,
   };
 }
@@ -243,6 +263,7 @@ export async function suggest(env, params) {
     mapWhere.push("map_key LIKE ?");
     mapValues.push(`custom:${f.hash}%`);
   }
+  mapWhere.push(...nationsConditions(f, mapValues));
   if (mapWhere.length) {
     const named = `(${mapWhere.join(" OR ")})`;
     if (unfiltered(f, "map")) {
@@ -264,7 +285,7 @@ export async function suggest(env, params) {
 export async function thumb(env, id) {
   const row = await env.DB.prepare("SELECT thumb, custom, mode FROM replays WHERE id = ?").bind(id).first();
   if (row?.thumb) return new Uint8Array(row.thumb);
-  if (!row || (row.mode !== null && row.custom !== 1)) return null;
+  if (!row || (row.mode !== null && row.custom !== 1 && row.custom !== 2)) return null;
   const { data } = await env.DB.prepare("SELECT data FROM replays WHERE id = ?").bind(id).first();
   return (await describe(env, id, data)).thumb;
 }

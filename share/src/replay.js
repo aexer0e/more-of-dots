@@ -1,6 +1,7 @@
 // Reading .rep files: gzip or plain JSON. Replays are checked and described
 // without JSON.parse, which would cost too much time on a large one.
 import { MAX_SIDES } from "../../src/shared/sides.js";
+import { isNationsGame, NATIONS_MODE } from "../../src/shared/nations.js";
 
 export const MAX_SIZE = 1 << 20;
 const MAX_TEXT = 32 << 20;
@@ -114,8 +115,9 @@ export function matchType(mode, sides, teamSize) {
 
 /// What a replay records about itself: its players (one name per side, teammates
 /// joined with " & "), length in frames, game version, match format, and its map:
-/// whether it is a custom map, the official map it names, and the custom map's picture
-/// (base64 PNG).
+/// whether it is a custom map, the official map it names, the custom map's picture
+/// (base64 PNG), whether it is a Nations game, whose map is cut from the world map
+/// (src/shared/nations.js, isNationsGame), and whether the replay says so itself.
 export function details(text) {
   const { fields, lastFrame } = topLevel(text);
   const sides = fields.player_usernames ?? fields.player_names;
@@ -132,6 +134,8 @@ export function details(text) {
     version: typeof fields.version === "string" ? fields.version.slice(0, 32) : null,
     mode: matchType(typeof fields.mode === "string" ? fields.mode : null, teams.length, Math.max(1, ...teams.map((team) => team.length))),
     custom: surface !== null,
+    nations: surface !== null && isNationsGame(fields.mode, map),
+    saysNations: fields.mode === NATIONS_MODE,
     mapRef: !surface && (typeof named === "string" || typeof named === "number") ? String(named).trim().slice(0, 200) || null : null,
     surface,
   };

@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { isNationsGame, NATIONS_MODE, nationCell, nationsKey, nationsLabel } from '../src/shared/nations.js';
 
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 // custom_maps holds the game's free-for-all maps (map300.png to map800.png) beside
@@ -62,7 +63,12 @@ export async function readInstalledMaps(game) {
       const surface = raw.custom_map?.map_surface ?? raw.map?.map_surface;
       const mapPath = raw.map?.path ?? (typeof raw.map === 'string' || typeof raw.map === 'number' ? String(raw.map) : null);
       if (!surface && (!mapPath || mapPath === 'custom')) return { mapKey: null, mapLabel: null };
-      const digest = hash(surface ? Buffer.from(surface.trim().replace(/^data:image\/png;base64,/, ''), 'base64') : mapPath.replaceAll('\\', '/'));
+      const png = surface ? Buffer.from(surface.trim().replace(/^data:image\/png;base64,/, ''), 'base64') : null;
+      // A Nations map is named by its cell on the world map (src/shared/nations.js).
+      const map = raw.custom_map && typeof raw.custom_map === 'object' ? raw.custom_map : raw.map;
+      const cell = png && isNationsGame(raw.mode, map) ? await nationCell(new Uint8Array(png), raw.mode === NATIONS_MODE) : null;
+      if (cell) return { mapKey: nationsKey(cell), mapLabel: nationsLabel(cell) };
+      const digest = hash(png ?? mapPath.replaceAll('\\', '/'));
       return { mapKey: `custom:${digest}`, mapLabel: `#${digest.slice(0, 10)}` };
     },
   };

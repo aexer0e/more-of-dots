@@ -4,6 +4,7 @@
 // the details the home page shows so the list never has to open the files.
 import { matchType } from "../replays/filters";
 import { needsSupplyRefresh } from "../replays/troop-lines";
+import { isNationsGame, NATIONS_MODE, nationCell, nationsKey } from "../shared/nations.js";
 const DATABASE = "wod-replays",
   STORE = "replays";
 
@@ -65,12 +66,16 @@ export async function readHeader(bytes) {
     (Array.isArray(team) ? team : [team]).map((player) => (typeof player === "string" ? player : player?.username ?? "")),
   );
   const surface = typeof map?.map_surface === "string" ? map.map_surface : null;
-  // Told apart as More of Dots tells maps apart (sharing.js, mapIdentity).
+  const nations = Boolean(surface) && isNationsGame(replay.mode, map);
+  // Told apart as More of Dots tells maps apart (sharing.js, mapIdentity): a Nations
+  // map by its cell on the world map, when it can be placed, any other by its picture.
   let mapKey = null;
   if (surface) {
     try {
       const image = Uint8Array.from(atob(surface), (c) => c.charCodeAt(0));
-      mapKey = `custom:${[...new Uint8Array(await crypto.subtle.digest("SHA-256", image))].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+      const cell = nations ? await nationCell(image, replay.mode === NATIONS_MODE).catch(() => null) : null;
+      mapKey = cell ? nationsKey(cell)
+        : `custom:${[...new Uint8Array(await crypto.subtle.digest("SHA-256", image))].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
     } catch {
       mapKey = null;
     }
@@ -84,6 +89,8 @@ export async function readHeader(bytes) {
     frames: Number(replay.end) || 0,
     mode: matchType(typeof replay.mode === "string" ? replay.mode : null, teams.length, Math.max(1, ...teams.map((team) => team.length))),
     custom: Boolean(surface),
+    // The kind of map, as the Map filter shows it: vanilla, custom or nations.
+    kind: surface ? (nations ? "nations" : "custom") : "vanilla",
     thumb: surface ? `data:image/png;base64,${surface}` : null,
     mapRef: !surface && (typeof named === "string" || typeof named === "number") ? String(named).trim() : null,
     mapKey: mapKey ?? (!surface && (typeof named === "string" || typeof named === "number") && String(named).trim()

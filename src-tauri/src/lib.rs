@@ -26,6 +26,7 @@ mod audio;
 mod game;
 mod installed_maps;
 mod maps;
+mod nations;
 mod export;
 mod player;
 mod replay_map;
@@ -49,7 +50,7 @@ const REPLAY_INDEX_FILE_NAME: &str = "replay-index.json";
 // Version 6 stores a digest of each embedded map instead of the image itself;
 // version 7 records whether the replay carries the map deployment it needs;
 // version 8 keeps every player of free-for-alls with up to ten sides.
-const REPLAY_INDEX_VERSION: u32 = 8;
+const REPLAY_INDEX_VERSION: u32 = 12;
 const REPLAY_THUMBNAIL_CACHE: &str = "replay-thumbnails";
 // A listing prepared at startup is served to the window's first request.
 const WARM_LISTING_LIFETIME: Duration = Duration::from_secs(20);
@@ -85,6 +86,12 @@ struct CustomMapDigest {
     hash: String,
     #[serde(default)]
     decoded: bool,
+    // Whether the replay is a Nations game (see nations_game), and its map's cell on
+    // the world map ("F15"), when it could be placed.
+    #[serde(default)]
+    nations: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    nation_cell: Option<String>,
 }
 
 impl CustomMapDigest {
@@ -813,7 +820,8 @@ fn default_game_map_value(team_count: usize) -> Result<Value, String> {
 }
 
 /// An empty map with a plain terrain of the given size. The game plays a 960 x 540
-/// terrain on a 1600 x 900 battlefield and a 1920 x 1080 one on 1920 x 1080.
+/// terrain on a 1600 x 900 battlefield, a 1920 x 1080 one on 1920 x 1080 and the
+/// large free-for-all maps' 3840 x 2160 one on 3840 x 2160.
 fn blank_game_map_value(team_count: usize, width: u32, height: u32) -> Result<Value, String> {
     let team_count = team_count.clamp(2, MAX_TEAMS);
     Ok(json!({
@@ -1044,9 +1052,13 @@ fn parse_replay(path: &Path) -> Result<ParsedReplay, String> {
 
     let duration_seconds = duration_seconds(end_frame);
     let custom_map_surface = custom_map_surface(&raw);
+    let known = raw.get("mode").and_then(Value::as_str) == Some(NATIONS_MODE);
+    let nations = nations_game(&raw);
     let custom_map = custom_map_surface.as_deref().map(|surface| {
-        let digest = SurfaceDigest::of(surface);
-        CustomMapDigest { hash: digest.hash, decoded: digest.decoded }
+        let (digest, png) = SurfaceDigest::with_bytes(surface);
+        // A replay that does not say it is a Nations game needs a close fit to be placed.
+        let nation_cell = png.filter(|_| nations).and_then(|png| nations::nation_cell(&png, known));
+        CustomMapDigest { hash: digest.hash, decoded: digest.decoded, nations, nation_cell }
     });
     let result = raw.get("result").cloned();
 
@@ -1138,11 +1150,39 @@ pub(crate) fn installed_game_dirs() -> Vec<PathBuf> {
     game_install_candidates().into_iter().filter(|root| root.join("assets").is_dir()).collect()
 }
 
+/// The game's mode for Nations games, whose maps are cut from the campaign's world map.
+const NATIONS_MODE: &str = "world";
+
+/// Whether a replay is a Nations game, as src/shared/nations.js (isNationsGame) tells:
+/// it says so (mode "world"), or it is from a version that saved no mode (before 1.4)
+/// and its map is one the game made rather than one drawn in the map editor. The editor
+/// saves a "version" with its maps; the maps the game makes have none, and carry their
+/// own "mode".
+fn nations_game(raw: &Value) -> bool {
+    match raw.get("mode").filter(|mode| !mode.is_null()) {
+        Some(mode) => mode.as_str() == Some(NATIONS_MODE),
+        None => raw.get("custom_map").filter(|map| map.is_object())
+            .or_else(|| raw.get("map").filter(|map| map.is_object()))
+            .and_then(Value::as_object)
+            .is_some_and(|map| !map.contains_key("version") && map.contains_key("mode")),
+    }
+}
+
 fn refresh_replay_map_label(replay: &mut ParsedReplay, maps: &InstalledMaps) {
     let surface = replay.custom_map.as_ref().map(CustomMapDigest::surface);
     replay.summary.event_label =
         maps.event_label_for(replay.map_id.as_deref(), surface.as_ref(), replay.has_map);
-    let identity = maps.identity_for(replay.map_id.as_deref(), surface.as_ref());
+    let mut identity = maps.identity_for(replay.map_id.as_deref(), surface.as_ref());
+    // A Nations map is its own kind of map, named by its cell on the world map, so
+    // maps played near each other share a name. One that cannot be placed keeps its hash.
+    let cell = replay.custom_map.as_ref().and_then(|map| map.nation_cell.as_ref());
+    let nations = replay.custom_map.as_ref().is_some_and(|map| map.nations);
+    if nations && replay.summary.event_label.as_deref() == Some("Custom") {
+        replay.summary.event_label = Some("Nations".to_string());
+        if let Some(cell) = cell {
+            identity = Some((format!("nations:{cell}"), format!("Nations {cell}")));
+        }
+    }
     replay.summary.map_key = identity.as_ref().map(|(key, _)| key.clone());
     replay.summary.map_label = identity.map(|(_, label)| label);
 }
@@ -2318,10 +2358,10 @@ fn save_map(app: AppHandle, file_name: String, data: Value) -> Result<GameMapRec
     map_store(&app)?.save(&file_name, data)
 }
 
-/// A new map; `large` gives a 1920 x 1080 terrain instead of 960 x 540.
+/// A new map whose terrain is `width` pixels wide: 960 (the default), 1920 or 3840.
 #[tauri::command]
-fn create_map(app: AppHandle, name: String, teams: Option<usize>, large: Option<bool>) -> Result<GameMapRecord, String> {
-    map_store(&app)?.create(&name, teams.unwrap_or(2), large.unwrap_or(false))
+fn create_map(app: AppHandle, name: String, teams: Option<usize>, width: Option<u32>) -> Result<GameMapRecord, String> {
+    map_store(&app)?.create(&name, teams.unwrap_or(2), width.unwrap_or(960))
 }
 
 /// Gives a map a new name, which is its file name. The record's id can change.
@@ -2795,7 +2835,7 @@ mod tests {
             result: None,
             map_id: None,
             custom_map_surface: None,
-            custom_map: Some(CustomMapDigest { hash: "abc123".to_string(), decoded: true }),
+            custom_map: Some(CustomMapDigest { hash: "abc123".to_string(), decoded: true, nations: false, nation_cell: None }),
             has_map: true,
         };
 
@@ -2927,6 +2967,57 @@ mod tests {
         });
 
         assert_eq!(replay_event_label(&raw).as_deref(), Some("Custom"));
+    }
+
+    #[test]
+    fn nations_maps_are_named_by_their_cell_on_the_world_map() {
+        let root = tempfile::tempdir().unwrap();
+        let maps = InstalledMaps::read([root.path().to_path_buf()]);
+        let write = |name: &str, mode: Option<&str>, surface: String| {
+            let path = root.path().join(name);
+            let mut raw = json!({
+                "version": "1.5.1",
+                "map": { "map_surface": surface, "mode": "1v1", "infantry": [[], []], "tanks": [[], []], "cities": [], "capitals": [0, 1], "bridges": [] }
+            });
+            if let Some(mode) = mode {
+                raw["mode"] = json!(mode);
+            }
+            fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+            let mut replay = parse_replay(&path).unwrap();
+            refresh_replay_map_label(&mut replay, &maps);
+            replay.summary
+        };
+        let piece = BASE64.encode(nations::world_piece_png(1392, 592));
+        let nations = write("nations.rep", Some("world"), piece.clone());
+        assert_eq!(nations.event_label.as_deref(), Some("Nations"));
+        assert_eq!(nations.map_key.as_deref(), Some("nations:T16"));
+        assert_eq!(nations.map_label.as_deref(), Some("Nations T16"));
+        // Versions before 1.4 saved no mode: a map cut from the world is a Nations map.
+        let older = write("older.rep", None, piece.clone());
+        assert_eq!(older.event_label.as_deref(), Some("Nations"));
+        assert_eq!(older.map_key.as_deref(), Some("nations:T16"));
+        // The same picture in another mode is a custom map, as the game says.
+        let custom = write("custom.rep", Some("1v1"), piece);
+        assert_eq!(custom.event_label.as_deref(), Some("Custom"));
+        assert!(custom.map_key.unwrap().starts_with("custom:"));
+        // A Nations map that cannot be placed keeps its hash; an older one is custom.
+        let unplaced = write("unplaced.rep", Some("world"), solid_map_surface_base64(960, 540).unwrap());
+        assert_eq!(unplaced.event_label.as_deref(), Some("Nations"));
+        assert!(unplaced.map_key.unwrap().starts_with("custom:"));
+        // An older Nations map from a world that has since changed keeps its hash.
+        let older_unplaced = write("older-unplaced.rep", None, solid_map_surface_base64(960, 540).unwrap());
+        assert_eq!(older_unplaced.event_label.as_deref(), Some("Nations"));
+        assert!(older_unplaced.map_key.unwrap().starts_with("custom:"));
+        // A map drawn in the map editor carries a version, and is a custom map.
+        let drawn = root.path().join("drawn.rep");
+        fs::write(&drawn, serde_json::to_vec(&json!({
+            "version": "1.3.7",
+            "map": { "version": null, "map_surface": BASE64.encode(nations::world_piece_png(1392, 592)), "infantry": [[], []], "tanks": [[], []], "cities": [], "capitals": [0, 1], "bridges": [] }
+        })).unwrap()).unwrap();
+        let mut drawn = parse_replay(&drawn).unwrap();
+        refresh_replay_map_label(&mut drawn, &maps);
+        assert_eq!(drawn.summary.event_label.as_deref(), Some("Custom"));
+        assert!(drawn.summary.map_key.unwrap().starts_with("custom:"));
     }
 
     #[test]

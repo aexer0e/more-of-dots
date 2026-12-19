@@ -169,7 +169,7 @@ export async function exampleInvoke<T>(command: string, args: Record<string, unk
     case 'create_map': {
       const { emptyMapData } = await import('../map-editor/lib/mapCodec');
       const id = `new:${String(args.name)}.txt`;
-      const [width, height] = args.large ? [1920, 1080] : [960, 540];
+      const width = Number(args.width) || 960, height = (width * 9) / 16;
       const map: StoredMap = { id, fileName: `${String(args.name)}.txt`, name: String(args.name), data: emptyMapData(Number(args.teams) || 2, width, height), width, height, teamCount: Number(args.teams) || 2, status: 'unsaved', createdAt: Date.now(), updatedAt: Date.now() };
       exampleNewMaps.set(id, map); result = map; break;
     }

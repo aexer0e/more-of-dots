@@ -17,7 +17,7 @@ import { cached, leaderboardRankIndex, retrieve, type Snapshot } from "./leaderb
 import MapEditorApp from "./map-editor/App";
 import "./styles.css";
 import "./replays/styles.css";
-import { FFA_TYPES, MODE_GROUPS, REPLAY_VARIANTS, matchType, modeSummary, matchesReplay, matchupTitle, replaySuggestions, toggleMatchType, type PlayerSuggestion, type ReplayVariant, type ReplayFilterRecord, type ReplayFilters, type ReplaySuggestion } from "./replays/filters";
+import { FFA_TYPES, MODE_GROUPS, REPLAY_VARIANTS, matchType, sourceLabel, sourceOfEvent, modeSummary, matchesReplay, matchupTitle, replaySuggestions, toggleMatchType, type PlayerSuggestion, type ReplayVariant, type ReplayFilterRecord, type ReplayFilters, type ReplaySuggestion } from "./replays/filters";
 import { parseTroopStore, troopLinesMarkup, type TroopSides } from "./replays/troop-lines";
 import { VirtualGrid } from "./replays/virtual-grid";
 
@@ -612,7 +612,7 @@ function filterSummary(name: string, selected: string[], total: number): string 
 }
 
 function replayVariant(replay: ReplayBrowserItem): ReplayVariant {
-  return replay.eventLabel === "Custom" ? "custom" : "vanilla";
+  return sourceOfEvent(replay.eventLabel);
 }
 
 function replayScoreDelta(replay: ReplayBrowserItem): number | null {
@@ -696,7 +696,7 @@ function replayFilterRecord(replay: ReplayBrowserItem): ReplayFilterRecord {
     modified: Number(replay.modified) || 0, teams: replay.players.map(player => player.teamIndex),
     winnerTeam: replay.players.find(player => player.winner)?.teamIndex ?? -1,
     isDraw: replay.draw, mapKey: replay.mapKey ?? null, mapLabel: mapCodeLabel(replay.mapKey, replay.mapLabel ?? "Unknown map"),
-    mapSource: replay.eventLabel === "Custom" ? "custom" : "vanilla",
+    mapSource: sourceOfEvent(replay.eventLabel),
     variant: replayVariant(replay),
     thumbnailKey: replay.thumbnailKey, thumbnailDataUrl: replay.thumbnailDataUrl,
   };
@@ -735,10 +735,6 @@ function setBrowserSuggestionsOpen(open: boolean) {
   const shouldOpen = open && !!searchInput && !searchInput.disabled;
 
   browserSuggestionOpen = shouldOpen;
-  if (shouldOpen) {
-    const overflow = document.querySelector<HTMLDetailsElement>("#replayFilterOverflow");
-    if (overflow) overflow.open = false;
-  }
   if (suggestionPanel) suggestionPanel.hidden = !shouldOpen;
   if (searchBox) searchBox.setAttribute("aria-expanded", String(shouldOpen));
   if (!shouldOpen) {
@@ -818,7 +814,7 @@ function renderBrowserSuggestions(query: string) {
       if (item.kind === "player") meta.setAttribute("aria-label", `${item.replayCount} replays, ${item.winCount} wins, ${item.lossCount} losses, ${item.drawCount} draws`);
       const detail = document.createElement("span");
       detail.className = "suggestion-detail";
-      detail.textContent = item.kind === "player" ? suggestionDetailText(item) : item.source === "custom" ? "Custom" : "Vanilla";
+      detail.textContent = item.kind === "player" ? suggestionDetailText(item) : sourceLabel(item.source);
       detail.title = detail.textContent;
       primary.append(name, meta);
       body.append(primary, detail);
@@ -1117,7 +1113,8 @@ function updateBrowserFilterUi() {
   if (browserSelectedMap) chips.push(chip("map", `Map: ${mapCodeLabel(browserSelectedMap.key, browserSelectedMap.label)}`));
   if (browserSelectedPlayer) chips.push(chip("player", `Player: ${browserSelectedPlayer}`));
   if (chipRow) {
-    const markup = chips.length ? `<div class="replay-filter-inline">${chips.join("")}</div><details id="replayFilterOverflow" class="replay-filter-overflow"><summary aria-label="Show ${chips.length} active map and player ${chips.length === 1 ? "filter" : "filters"}">${chips.length} ${chips.length === 1 ? "filter" : "filters"}<span aria-hidden="true">▾</span></summary><div class="replay-filter-popover">${chips.join("")}</div></details>` : "";
+    // The chips stay in the search bar at every width; long names are shortened.
+    const markup = chips.length ? `<div class="replay-filter-inline">${chips.join("")}</div>` : "";
     if (chipRow.innerHTML !== markup) chipRow.innerHTML = markup;
     chipRow.hidden = !chips.length;
   }
@@ -2068,8 +2065,6 @@ function handleBrowserSuggestionClick(event: MouseEvent) {
 
 function handleBrowserOutsidePointerDown(event: PointerEvent) {
   if (event.target instanceof Node && document.querySelector("#playerSearchBox")?.contains(event.target)) return;
-  const overflow = document.querySelector<HTMLDetailsElement>("#replayFilterOverflow");
-  if (overflow) overflow.open = false;
   closeBrowserSuggestions();
 }
 
@@ -2183,8 +2178,6 @@ function bindBrowserEvents() {
   document.querySelector<HTMLElement>("#playerSearchBox")?.addEventListener("focusout", event => {
     if (!(event.relatedTarget instanceof Node) || !(event.currentTarget as HTMLElement).contains(event.relatedTarget)) {
       closeBrowserSuggestions();
-      const overflow = document.querySelector<HTMLDetailsElement>("#replayFilterOverflow");
-      if (overflow) overflow.open = false;
     }
   });
   document.querySelector<HTMLInputElement>("#playerSearch")?.addEventListener("keydown", (event) => {
@@ -2261,14 +2254,6 @@ function bindBrowserEvents() {
   document.querySelector<HTMLElement>("#activeReplayFilters")?.addEventListener("toggle", event => {
     if (event.target instanceof HTMLDetailsElement && event.target.open) closeBrowserSuggestions();
   }, true);
-  document.querySelector<HTMLElement>("#activeReplayFilters")?.addEventListener("keydown", event => {
-    if (event.key !== "Escape") return;
-    const overflow = document.querySelector<HTMLDetailsElement>("#replayFilterOverflow");
-    if (overflow?.open) {
-      overflow.open = false;
-      overflow.querySelector<HTMLElement>("summary")?.focus();
-    }
-  });
   const durationMin = document.querySelector<HTMLInputElement>("#durationMin");
   const durationMax = document.querySelector<HTMLInputElement>("#durationMax");
   const updateDurationSliderUi = (minPosition: number, maxPosition: number) => {

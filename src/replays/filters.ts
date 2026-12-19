@@ -51,13 +51,22 @@ export function modeLabels(selected: Set<string>): string[] {
     return [chosen.length === 1 ? `FFA ${chosen[0]}` : contiguous ? `FFA ${chosen[0]}-${chosen[chosen.length - 1]}` : `FFA ${counts.join(", ")}P`];
   });
 }
-export type MapSource = "vanilla" | "custom";
-// Maps are either the game's own (vanilla) or player-made (custom).
+export type MapSource = "vanilla" | "custom" | "nations";
+// Maps are the game's own (vanilla), player-made (custom), or cut from the Nations
+// campaign's world map (nations), which are named by their cell on it ("Nations F15").
 export type ReplayVariant = MapSource;
 export const REPLAY_VARIANTS: { value: ReplayVariant; label: string }[] = [
   { value: "vanilla", label: "Vanilla" },
   { value: "custom", label: "Custom" },
+  { value: "nations", label: "Nations" },
 ];
+/** A map source's label: "Vanilla", "Custom" or "Nations". */
+export const sourceLabel = (source: MapSource) => REPLAY_VARIANTS.find((variant) => variant.value === source)?.label ?? "Vanilla";
+/** The map source of a replay the desktop app labels "Custom" or "Nations" (or neither). */
+export const sourceOfEvent = (eventLabel: string | null | undefined): MapSource =>
+  eventLabel === "Nations" ? "nations" : eventLabel === "Custom" ? "custom" : "vanilla";
+// Maps known only by their picture have a "custom:<hash>" key, searchable by "#" and its start.
+const hashed = (mapKey: string | null) => !!mapKey?.startsWith("custom:");
 export type ReplayFilterRecord = {
   names: string[];
   normalizedNames: string[];
@@ -102,7 +111,7 @@ export function matchesReplay(record: ReplayFilterRecord, filters: ReplayFilters
     && (omit === "player" || !filters.player || record.normalizedNames.includes(filters.player))
     && (omit !== undefined || !filters.query || record.normalizedNames.some(name => name.includes(filters.query))
       || normalize(record.mapLabel).includes(filters.query)
-      || (record.mapSource === "custom" && !!record.mapKey?.slice(7).includes(filters.query.replace(/^#/, ""))));
+      || (hashed(record.mapKey) && !!record.mapKey?.slice(7).includes(filters.query.replace(/^#/, ""))));
 }
 
 function matchRank(name: string, query: string) {
@@ -140,7 +149,7 @@ export function replaySuggestions(records: ReplayFilterRecord[], filters: Replay
       });
     }
     if (record.mapKey && matchesReplay(record, filters, "map")) {
-      const rank = Math.min(matchRank(record.mapLabel, filters.query), record.mapSource === "custom"
+      const rank = Math.min(matchRank(record.mapLabel, filters.query), hashed(record.mapKey)
         ? matchRank(record.mapKey.slice(7), filters.query.replace(/^#/, "")) : Infinity);
       if (!Number.isFinite(rank)) continue;
       const item = maps.get(record.mapKey) ?? { kind: "map", key: record.mapKey, name: record.mapLabel, source: record.mapSource,

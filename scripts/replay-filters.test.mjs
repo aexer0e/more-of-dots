@@ -157,7 +157,7 @@ test('the share worker reads the fields of a replay, not those of its map or ord
   const text = JSON.stringify({ version: '1.4.1', map: { path: 'assets/fahero_maps/map4.png', mode: 'v4' },
     player_usernames: [[{ username: 'a' }, { username: 'b' }], [{ username: 'c' }, { username: 'd' }]], mode: '2v2',
     10: [{ mode: 'experiment', end: 3 }], 250: [] });
-  assert.deepEqual(details(text), { players: ['a & b', 'c & d'], frames: 250, version: '1.4.1', mode: '2v2', custom: false,
+  assert.deepEqual(details(text), { players: ['a & b', 'c & d'], frames: 250, version: '1.4.1', mode: '2v2', custom: false, nations: false, saysNations: false,
     mapRef: 'assets/fahero_maps/map4.png', surface: null });
   const custom = details(JSON.stringify({ custom_map: { map_surface: 'iVBORw0KGgo=' }, player_names: ['x', 'y', 'z'], end: 90 }));
   assert.deepEqual([custom.mode, custom.custom, custom.mapRef, custom.frames, custom.players], ['3P', true, null, 90, ['x', 'y', 'z']]);

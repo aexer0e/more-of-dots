@@ -145,7 +145,10 @@ export async function site(request, env) {
   const play = path === "play" || path === "play.html";
   if ((request.method !== "GET" && request.method !== "HEAD") || (!play && FILES.test(path))) return pass();
   // Keep the multiplayer client as the document behind all play links.
-  const page = await fetch(origin + SITE + (play ? "/play.html" : "/"));
+  // Pages caches the directory URL independently of index.html. After a
+  // deployment it can still point at deleted, content-hashed JS bundles.
+  const document = play ? "play.html" : "index.html";
+  const page = await fetch(origin + SITE + "/" + document, { cache: "no-store" });
   if (!page.ok) return page;
   let preview = HOME;
   try {

@@ -116,6 +116,7 @@ export class Renderer extends NativeRenderer {
     const width = this.canvas.width,
       height = this.canvas.height;
     const scale = Math.min(width / mw, height / mh);
+    const lineScale = Math.min(mw, 1920) / 1920;
     const vw = Math.trunc(mw * scale),
       vh = Math.trunc(mh * scale);
     const ox = Math.trunc((width - vw) / 2),
@@ -183,12 +184,12 @@ export class Renderer extends NativeRenderer {
             // Keep them proportional to the map when resizing or zooming.
             // A larger map (the site's big maps) keeps the lines' width beside the units
             // as on a 1920 map.
-            ctx.lineWidth = Math.max(draw.width, 1) * Math.min(mw, 1920) / 1920;
+            ctx.lineWidth = Math.max(draw.width, 1) * lineScale;
             ctx.lineJoin = "round";
             if (draw.type === "allied-border") {
               ctx.save();
               ctx.lineCap = "round";
-              ctx.setLineDash([0, ctx.lineWidth * 2.6]);
+              ctx.setLineDash([0, draw.spacing * lineScale]);
               ctx.stroke();
               ctx.restore();
             } else ctx.stroke();

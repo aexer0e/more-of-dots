@@ -1,6 +1,6 @@
 import { details, isReplay, replayText, fromBase64 } from "./replay.js";
 
-import { allowsDraw, DRAW, maxReplayBytes, replayNames } from "../../src/shared/draft-replay.js";
+import { allowsDraw, DRAW, maxReplayBytes, replayNames, validTeamTroops } from "../../src/shared/draft-replay.js";
 
 // Both methods submit actual bytes. Never trust a filename, URL or client flag.
 async function validReplay(file, roster) {
@@ -109,8 +109,18 @@ async function results(request, env, db, live) {
       const picture = form.get("card");
       const jpeg = picture instanceof File && picture.size <= 512 * 1024 ? new Uint8Array(await picture.arrayBuffer()) : null;
       const card = jpeg?.[0] === 0xff && jpeg[1] === 0xd8 && jpeg[2] === 0xff ? jpeg.buffer : null;
-      const writes = [db.prepare("INSERT INTO draft_games(id,saved,map,label,winner,players,frames,size,card) VALUES(?,?,?,?,?,?,?,?,?)")
-        .bind(id,...fields,frames,bytes.length,card)];
+      // The two team histories are optional, like the JPEG. Keep the index
+      // bounded and allow older clients to keep submitting recordings.
+      let troops = null;
+      const series = form.get("troops");
+      if (typeof series === "string" && series.length <= 4096) {
+        try {
+          const lines = JSON.parse(series);
+          if (validTeamTroops(lines)) troops = JSON.stringify(lines);
+        } catch { /* Save the verified match even without a usable chart. */ }
+      }
+      const writes = [db.prepare("INSERT INTO draft_games(id,saved,map,label,winner,players,frames,size,card,team_troops) VALUES(?,?,?,?,?,?,?,?,?,?)")
+        .bind(id,...fields,frames,bytes.length,card,troops)];
       for (let i=0; i<bytes.length; i+=chunk) {
         writes.push(db.prepare("INSERT INTO draft_replay_parts(game_id,part,data) VALUES(?,?,?)")
           .bind(id,i/chunk,bytes.slice(i,i+chunk).buffer));
@@ -119,9 +129,9 @@ async function results(request, env, db, live) {
     } else await db.prepare("INSERT INTO games(saved,map,label,winner,players) VALUES(?,?,?,?,?)").bind(...fields).run();
   } else if (request.method !== "GET") return reply(405);
   const { results } = await db.prepare(live
-    ? "SELECT id,saved,map,label,winner,players,frames FROM draft_games ORDER BY saved DESC"
+    ? "SELECT id,saved,map,label,winner,players,frames,team_troops AS teamTroops FROM draft_games ORDER BY saved DESC"
     : "SELECT * FROM games ORDER BY id DESC").all();
-  return reply(200, results.map(g => ({ ...g, players: JSON.parse(g.players) })));
+  return reply(200, results.map(g => ({ ...g, players: JSON.parse(g.players), teamTroops: g.teamTroops ? JSON.parse(g.teamTroops) : undefined })));
 }
 
 export async function draftResults(request, env) {

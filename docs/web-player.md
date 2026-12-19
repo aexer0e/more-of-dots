@@ -70,8 +70,8 @@ Chat apps such as Discord show a preview of a link from tags in the page's HTML,
 
 | Page | Preview |
 |---|---|
-| Tournament games and shared replays | Players, map, duration and opening position. Troop curves use the first quarter of play. |
-| Tournament series | Opening game and total duration, or a matchup card when no recording exists. Scores and winners are omitted. |
+| Tournament games and shared replays | Players, map, duration and opening position. Troop lines span the recording, with a shared zero baseline. |
+| Tournament series | Opening map, total duration and separate histories for each game, or a matchup card when no recording exists. Scores and winners are omitted. |
 | Tournament bracket and archive | Event name, dates and recorded match or replay counts |
 | Drafting | The board or the selected match with team rosters and combined troop histories |
 | Multiplayer | Lobby, experiment, continue or invite with the four-digit room code |
@@ -80,7 +80,7 @@ Chat apps such as Discord show a preview of a link from tags in the page's HTML,
 
 The build writes the static images and route metadata in `og/pages.json` with `scripts/og-cards.mjs`. The Worker reads this index for page paths and tournament aliases, and serves `play.html` for multiplayer. Fragments such as `#/drafting` reach the server as the home page. Share the direct `drafting` path for a board preview.
 
-The desktop app, browser and build all use `src/shared/preview-card.js` with Inter (SIL Open Font License in `scripts/og/OFL.txt`). The browser and app upload a JPEG with each share. The draft form includes its JPEG with the recording. Apply the share migrations before deploying the Worker. To regenerate older public previews, run `node share/scripts/preview-cards.mjs` with a release build of replay-sim, inspect the images in `build/preview-v5`, then use `--publish` to update those image columns. Local review comments stay under `runtime/`.
+The desktop app, browser and build all use `src/shared/preview-card.js` with Inter (SIL Open Font License in `scripts/og/OFL.txt`). The browser and app upload a JPEG with each share. The draft form includes its JPEG with the recording. Draft cards shade starting territory with the same team colors as Past matches. Past matches stores up to 180 evenly spaced samples per team, including the first and last. Embeds use the full replay history. Apply the share migrations through 0013_draft_troops.sql before deploying the Worker. To regenerate older public previews, run `node share/scripts/preview-cards.mjs` with a release build of replay-sim, inspect the images in `build/preview-v6`, then use `--publish` to update the images and backfill the draft troop histories. Local review comments stay under `runtime/`.
 
 Chat apps keep a link's preview for a while, so a changed page can show its old preview in a link posted before.
 

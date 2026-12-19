@@ -1479,9 +1479,11 @@ async function showDraftReplays(matches,games) {
   }
   function draftCard(r) {
     const {game,file} = r;
+    const lines = file?.teamTroops ?? game.teamTroops;
     const action = (name,body,cls="rep-play") => `<button class="${cls}" data-game="${game.id}" data-command="${name}" title="${name}" aria-label="${name}">${body}</button>`;
     const replay = card({href:matches.address(game.id), label:"Play "+escape(mapLabelOf(r,maps)),
       picture:r.thumb, map:mapLabelOf(r,maps), mapId:r.mapKey, filter:state, players:r.players, mode:r.mode, time:r.added,
+      troops:lines?.length ? `<span class="replay-troops">${troopLinesMarkup(lines, true)}</span>` : "",
       draftPlayers:game.players, length:file ? lengthOf(r.frames) : "No replay",
       playButton:file ? null : game.sharedId ? "<span>Unavailable</span>" : action("Attach replay","Attach .rep"),
       actions:file ? action("Download",icons.download,"rep-round")+action("Copy link",icons.link,"rep-round") : "",

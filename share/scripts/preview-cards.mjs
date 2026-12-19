@@ -1,15 +1,15 @@
 // Build a local cache of refreshed pictures for previously published links.
-// Only --publish writes to D1. It updates just the picture of each existing row.
+// Only --publish writes to D1. It updates previews and the draft history lines.
 import { getPlatformProxy } from 'wrangler';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { recording, renderMatch } from '../../scripts/render-match.mjs';
-import { reduceTroops } from '../../src/replays/troop-lines.ts';
-import { mapName } from '../../src/shared/preview-card.js';
+import { draftTroops, historySamples, validTeamTroops } from '../../src/shared/draft-replay.js';
+import { CARD_VERSION, mapName } from '../../src/shared/preview-card.js';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const cache = path.join(root, 'build', 'preview-v5');
+const cache = path.join(root, 'build', 'preview-v' + CARD_VERSION);
 fs.mkdirSync(cache, { recursive: true });
 const api = 'https://wod-replays.moreofdots.workers.dev/replays';
 const drafts = 'https://aexer0e.dev/wod-replay-player/api/drafts';
@@ -40,7 +40,7 @@ function simulate(file, bytes) {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    return JSON.parse(result).strength.map((s) => reduceTroops(s, 64));
+    return JSON.parse(result).strength;
   } catch {
     console.warn('No chart available', path.basename(file));
     return null;
@@ -84,17 +84,22 @@ async function work() {
     const draft = /^[0-9a-f-]{36}$/.test(id);
     if (!draft && !/^[0-9a-f]{16}$/.test(id)) throw Error('Unexpected ID');
     const file = path.join(cache, id + '.jpg');
+    const history = path.join(cache, id + '.troops.json');
     try {
       if (publish) {
         if (!fs.existsSync(file + '.sent')) {
           const bytes = fs.readFileSync(file);
           if (bytes.length > 512 * 1024 || bytes.readUInt16BE() !== 0xffd8) throw Error('Invalid card');
-          const sql = draft ? 'UPDATE draft_games SET card=? WHERE id=?' : 'UPDATE replays SET card=? WHERE id=?';
-          const result = await proxy.env.DB.prepare(sql).bind(bytes, id).run();
+          const lines = draft && JSON.parse(fs.readFileSync(history));
+          if (draft && !validTeamTroops(lines)) throw Error('Missing draft history');
+          const update = draft
+            ? proxy.env.DB.prepare('UPDATE draft_games SET card=?, team_troops=? WHERE id=?').bind(bytes, JSON.stringify(lines), id)
+            : proxy.env.DB.prepare('UPDATE replays SET card=? WHERE id=?').bind(bytes, id);
+          const result = await update.run();
           if (result.meta.changes !== 1) throw Error('Row unavailable');
           fs.writeFileSync(file + '.sent', '');
         }
-      } else if (!fs.existsSync(file)) {
+      } else if (!fs.existsSync(file) || (draft && !fs.existsSync(history))) {
         const bytes = Buffer.from(await (await get(draft ? drafts + '/' + id + '.rep' : api + '/' + id)).arrayBuffer());
         const layout = recording(bytes);
         const troops = row.troops?.length ? row.troops : simulate(file + '.rep', bytes);
@@ -104,6 +109,11 @@ async function work() {
           troops,
           ...(draft ? { draft: row.players, label: mapName(row.label) } : {}),
         });
+        if (draft) {
+          const lines = draftTroops(row.players, troops, historySamples);
+          if (!validTeamTroops(lines)) throw Error('Missing draft history');
+          fs.writeFileSync(history, JSON.stringify(lines));
+        }
         fs.writeFileSync(file, canvas.toBuffer('image/jpeg', 87));
       }
       if (++done % 50 === 0) console.log(done, 'complete');

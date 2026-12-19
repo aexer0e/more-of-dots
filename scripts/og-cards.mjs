@@ -67,12 +67,12 @@ export async function writeLinkPreviews(site, output = site) {
       image: write(id + '/replays', await pageCard('archive', { title: t.name, sub: archive })),
     };
 
-    async function gameCard(r, seriesFrames) {
+    async function gameCard(r, series, total) {
       const layout = recording(fs.readFileSync(path.join(folder, r.file)));
       const terrain = layout.map?.map_surface || !r.thumb ? undefined : fs.readFileSync(path.join(folder, r.thumb));
       return renderMatch(
         layout,
-        { ...r, label: r.map, frames: seriesFrames ?? r.frames, mode: seriesFrames ? 'Series' : undefined },
+        { ...r, label: r.map, series, frames: total ?? r.frames, mode: series ? 'Series' : undefined },
         terrain,
       );
     }
@@ -87,7 +87,7 @@ export async function writeLinkPreviews(site, output = site) {
         ? {
             title,
             description: ['Opens on ' + first.map, clock(total) + ' total', t.name].join(' · '),
-            image: write(route, await gameCard(first, total)),
+            image: write(route, await gameCard(first, played, total)),
           }
         : {
             title,

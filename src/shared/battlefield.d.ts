@@ -2,6 +2,7 @@ import type { MapData } from "../map-editor/lib/types";
 interface BattlefieldPlan {
   w: number;
   h: number;
+  fills: { color: string; polygons: number[][][] }[];
   fronts: number[][][];
   cities: number[][];
   bridges: number[][][];
@@ -9,6 +10,7 @@ interface BattlefieldPlan {
   stroke: number;
   radius: number;
 }
+export function draftFills(contours: number[][][][], teams: (number | null)[]): BattlefieldPlan["fills"];
 export function battlefieldPlan(
   map: MapData,
   width: number,

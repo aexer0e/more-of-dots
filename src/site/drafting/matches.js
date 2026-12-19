@@ -1,16 +1,17 @@
 export { draftMode } from "./stats.js";
 export { DRAW } from "../../shared/draft-replay.js";
 import "./results.css";
-import { replayNames } from "../../shared/draft-replay.js";
+import { replayNames, draftTroops, historySamples } from "../../shared/draft-replay.js";
 import { mapGroup } from "../../shared/map-codes.js";
 import { placeMapLabels } from "./stats.js";
 import { terrainAt } from "../../play/orders.js";
 import { regionAt } from "../../play/setup.js";
 import { ICONS } from "./icons.js";
 import { ffaMaps, savedUploads } from "./model.js";
+import { draftFills } from "../../shared/battlefield.js";
 import { ingameView } from "./ingame.js";
 import { readHeader } from "../library.js";
-import { mapIdentity, mapLabel, publishedMaps, identityPicture } from "../sharing.js";
+import { mapIdentity, mapLabel, publishedMaps, identityPicture, queuedTroops } from "../sharing.js";
 
 import { group, assumedMatch, endpoint } from "./preview.js";
 import { fetchShared, thumbLink, listShared } from "../share.js";
@@ -167,10 +168,8 @@ export async function thumbnail(game, file, entry) {
     if (!entry) return null;
   }
   const view = await ingameView(entry);
-  const teams = teamMap(game,file);
-  const fills = ["rgba(16,64,255,.56)", "rgba(255,16,24,.56)"].map((color,t) => ({
-    color, polygons:view.contours.flatMap((polygons,side) => teams[side] === t ? polygons : []),
-  }));
+  const teams = teamMap(game);
+  const fills = draftFills(view.contours, teams);
   const src = view.draw(720,fills,undefined,teams).toDataURL("image/webp",.88);
   await stored(id,src);
   return src;
@@ -223,6 +222,7 @@ export async function prepare(game, file, entry) {
 export async function attach(game,file) {
   const record = await prepare(game,file);
   if (record.mapChanged || record.names.length !== game.players.length) throw Error("Choose the original replay for this saved match.");
+  record.teamTroops = draftTroops(game.players, await queuedTroops(record), historySamples);
   await attachment(game,record);
   await thumbnail(game,record,{key:game.map,replay:new Uint8Array(await file.arrayBuffer())});
 }

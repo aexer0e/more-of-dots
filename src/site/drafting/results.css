@@ -65,6 +65,10 @@
 .rs-record input[hidden] { display:none; }
 .rs-replays { margin-top:32px; }
 .rs-replays .rep-card .shade { background:linear-gradient(#050a0d55,#0003 45%,#0008); }
+.rs-replays .replay-troops { inset:19% 0 14%; }
+.rs-replays .replay-troop-line { stroke-width:2px; stroke-opacity:.92; filter:drop-shadow(0 1px 1px #07101dc9); }
+.rs-replays .troop-side-1 { color:#8cc0ee; }
+.rs-replays .troop-side-2 { color:#ff9694; }
 .rs-replays .rep-players { left:8px; right:8px; text-shadow:0 1px 3px #000,0 0 6px #000; }
 .rs-replays .matchup.grid { align-items:start; column-gap:16px; }
 .rs-roster { display:flex; flex-direction:column; min-width:0; }

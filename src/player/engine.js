@@ -303,10 +303,7 @@ export async function paint(index) {
   }
   const allies = teams ? [] : null;
   const fronts = frontLines(state.render?.contours || [], state.dots, player.mapSize, teams, allies);
-  if (allies) for (const points of allies) {
-    if (points.length >= 2)
-      renderer.draws.push({ type: "allied-border", points, color: [0.03, 0.05, 0.1, 0.55], width: 4.5 });
-  }
+  if (allies) for (const points of allies) renderer.alliedBorder(points);
   for (const line of fronts) renderer.line(line);
   for (const city of state.core.capitals || [])
     if (city.position)
@@ -390,17 +387,15 @@ export async function paint(index) {
           icon[1],
         );
     }
-  // Free-for-alls show each side's name and stats on its territory, as the game does
-  // since 1.5.1, with the graphs as a layer of their own. Two-colour matches keep the
-  // stats panel and the name column.
+  // Drafts show the same individual territory stats as FFA, plus team totals in the corners.
   const territory = (state.core.strength?.length || 2) > 2;
-  if (territory && !teams ? player.options.graphs : player.options.stats || player.options.graphs) {
+  if (player.options.graphs || (player.options.stats && (!territory || teams))) {
     drawStats(renderer, state, history, teams);
     if (history.firstMissing(state.frame) >= 0) void backfill(state.frame);
   }
   if (territory) {
     if (player.options.stats || player.options.players)
-      drawTerritoryLabels(renderer, state, player.mapSize, teams ? { ...player.options, stats:false } : player.options, player.labels);
+      drawTerritoryLabels(renderer, state, player.mapSize, player.options, player.labels);
   } else if (player.options.players) {
     const viewScale = Math.min(canvas.width / worldW, canvas.height / worldH),
       viewW = worldW * viewScale,

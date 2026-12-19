@@ -17,17 +17,20 @@ function sprite(name) {
   return sources.get(name);
 }
 const num = (n) => (Number.isFinite(+n) ? +n : 0);
-function lines(paths, color, width) {
-  const d = paths
+function pathData(paths, close = "") {
+  return paths
     .filter((points) => points.length)
-    .map((points) => 'M' + points.map(([x, y]) => num(x) + ' ' + num(y)).join('L'))
+    .map((points) => 'M' + points.map(([x, y]) => num(x) + ' ' + num(y)).join('L') + close)
     .join('');
+}
+function lines(paths, color, width) {
+  const d = pathData(paths);
   return d ? '<path d="' + d + '" stroke="' + color + '" fill="none" stroke-width="' + width + '" stroke-linejoin="round"/>' : '';
 }
 export function battlefieldPicture(terrain, map, mode, teams) {
   const plan = battlefieldPlan(map, terrain.readUInt32BE(16), mode, 1200, teams);
   if (!plan) return uri(terrain);
-  const { w, h, fronts, bridges, cities, icons, stroke, radius } = plan;
+  const { w, h, fills, fronts, bridges, cities, icons, stroke, radius } = plan;
   const svg = [
     '<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 ' + w + ' ' + h + '">',
     '<defs>',
@@ -36,6 +39,8 @@ export function battlefieldPicture(terrain, map, mode, teams) {
     ),
     '</defs>',
     '<image width="' + w + '" height="' + h + '" href="' + uri(terrain) + '"/>',
+    ...fills.map(({color, polygons}) =>
+      '<path d="' + pathData(polygons, 'Z') + '" fill="' + color + '" fill-rule="evenodd"/>'),
     lines(bridges, '#643c0a', Math.max(15, stroke * 2)),
     lines(fronts, '#141521', stroke),
     ...cities.map(

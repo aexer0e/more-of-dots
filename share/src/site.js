@@ -2,7 +2,7 @@
 // apps read: the site's page from GitHub Pages with a <base> naming the site's
 // folder, its title, and Open Graph tags. The site build writes og/pages.json
 // for static pages. Shared replay and draft cards live beside their recordings.
-import { clock, draftTeams, mapName } from "../../src/shared/preview-card.js";
+import { CARD_VERSION, clock, draftTeams, mapName } from "../../src/shared/preview-card.js";
 import { invitePng } from "./invite.js";
 import { describe } from "./listing.js";
 
@@ -42,7 +42,7 @@ async function sharedPreview(env, id) {
   return {
     title: ffa ? names.length + "-player FFA" : names.join(" vs ") || "A shared replay",
     description: [ffa ? names.join(", ") : mode, mapName(row.map), row.frames && clock(row.frames), row.version && "v"+row.version].filter(Boolean).join(" · "),
-    image: row.card ? "og/r/"+id+".jpg?v=5" : null,
+    image: row.card ? "og/r/"+id+".jpg?v=" + CARD_VERSION : null,
   };
 }
 
@@ -53,7 +53,7 @@ async function draftPreview(env, id, fallback) {
   return {
     title: teams.map(team => team[0].name).join(" vs ") + " · " + teams.map(t => t.length).join("v"),
     description: mapName(game.label) + " · " + clock(game.frames),
-    image: game.card ? "og/draft/"+id+".jpg?v=5" : fallback,
+    image: game.card ? "og/draft/"+id+".jpg?v=" + CARD_VERSION : fallback,
   };
 }
 

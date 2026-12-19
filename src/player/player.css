@@ -434,7 +434,7 @@ button svg.solid {
   background: rgba(30, 42, 44, 0.95);
 }
 
-/* Layer rail: nine one-click toggles matching shortcuts 1–9. */
+/* Draft replays add team shading (0) below the nine shared layers. */
 .rail {
   position: fixed;
   right: 12px;
@@ -521,7 +521,7 @@ kbd {
 }
 @media (max-height: 520px) {
   .layer {
-    height: 32px;
+    height: min(32px, calc(10vh - 6px));
   }
   .layer b {
     display: none;

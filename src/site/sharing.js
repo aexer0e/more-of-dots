@@ -108,7 +108,7 @@ const simulateTroops = (record) =>
     troopWorker ??= new Worker(new URL("../player/web-engine.js", import.meta.url), { type: "module" });
     troopWorker.onerror = () => reject(new Error("The replay engine could not be started."));
     troopWorker.onmessage = ({ data }) => {
-      if (data.kind === "troops") resolve(data.strength.map((side) => reduceTroops(side)));
+      if (data.kind === "troops") resolve(data.strength);
       else reject(new Error(data.error));
     };
     troopWorker.postMessage({ troops: true, file: record.blob, base });
@@ -123,8 +123,9 @@ export function queuedTroops(record) {
 export function replayTroops(record) {
   if (record.troops) return Promise.resolve(record.troops);
   if (!troopRequests.has(record.id)) {
-    const request = queuedTroops(record).then(async (troops) => {
-      if (!troops) return null;
+    const request = queuedTroops(record).then(async (strength) => {
+      if (!strength) return null;
+      const troops = strength.map(side => reduceTroops(side));
       const current = await getReplay(record.id);
       if (current) await saveReplay({ ...current, troops, cellGroupsChecked: true });
       return troops;

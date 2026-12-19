@@ -48,3 +48,8 @@ test('replays without troops draw nothing', () => {
   assert.equal(troopLinesMarkup([]), '');
   assert.equal(troopLinesMarkup([[0, 0], [0, 0]]), '');
 });
+
+test('draft lines connect actual samples and retain recoveries from zero', () => {
+  const [line] = troopCurves([[10, 0, 5, 5, 10]], 100, 100, true);
+  assert.equal(line, 'M0 3L25 97L50 50L75 50L100 3');
+});

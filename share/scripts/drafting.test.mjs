@@ -84,6 +84,7 @@ test("live route isolates journals and round-trips a multi-part replay", async (
     await db.exec("INSERT INTO draft_replay_parts VALUES('old',0,X'AB')");
     await db.exec(readFileSync(new URL("../migrations/0009_draft_draws.sql",import.meta.url),"utf8").replace(/^--.*$/gm,"").trim());
     await db.exec(readFileSync(new URL("../migrations/0012_draft_cards.sql",import.meta.url),"utf8").replace(/^--.*$/gm,"").trim());
+    await db.exec(readFileSync(new URL("../migrations/0013_draft_troops.sql",import.meta.url),"utf8").replace(/^--.*$/gm,"").trim());
     assert.equal(await db.prepare("SELECT winner FROM draft_games WHERE id='old'").first("winner"),1);
     assert.equal(await db.prepare("SELECT hex(data) AS data FROM draft_replay_parts WHERE game_id='old'").first("data"),"AB");
     await db.exec("DELETE FROM draft_replay_parts; DELETE FROM draft_games");
@@ -97,6 +98,7 @@ test("live route isolates journals and round-trips a multi-part replay", async (
       const form = new FormData();
       form.append("game",JSON.stringify({map:"vanilla:map1.png",label:"Test",players:roster,winner}));
       if (file) form.append("replay",new Blob([roster === players ? raw : JSON.stringify({map:"map1.png",end:305,player_names:roster.map(p=>p.name)})]),"match.rep");
+      if (winner === 0) form.append("troops", JSON.stringify([[12, 9, 23], [13, 16, 7]]));
       if (winner === 0) form.append("card",new Blob([Uint8Array.of(255,216,255,217)]),"preview.jpg");
       const body = new Response(form);
       const headers = {Origin:origin,"CF-Connecting-IP":"127.0.0.1","Content-Type":body.headers.get("Content-Type")};
@@ -112,6 +114,7 @@ test("live route isolates journals and round-trips a multi-part replay", async (
     assert.deepEqual(game.players,players);
     assert.equal(await db.prepare("SELECT hex(card) AS picture FROM draft_games WHERE id=?").bind(game.id).first("picture"),"FFD8FFD9");
     assert.equal(game.card,undefined);
+    assert.deepEqual(game.teamTroops,[[12, 9, 23], [13, 16, 7]]);
     assert.equal(await (await mf.dispatchFetch(url+"/"+game.id+".rep")).text(),raw);
     const ten = Array.from({length:10},(_,side)=>({name:"P"+side,side,team:side%2,captain:side<2}));
     assert.equal((await send(code,true,2)).status,400);
@@ -122,6 +125,7 @@ test("live route isolates journals and round-trips a multi-part replay", async (
     const matches = await drawn.json();
     assert.deepEqual(matches.map(g=>g.winner),[2,0]);
     assert.deepEqual(matches[0].players,ten);
+    assert.equal(matches[0].teamTroops,undefined);
     assert.equal((await mf.dispatchFetch(url+"/"+matches[0].id+".rep")).status,200);
   } finally { await mf.dispose(); }
 });

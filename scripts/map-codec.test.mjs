@@ -100,7 +100,13 @@ test('thumbnails and cards draw the same battlefield and omit allied fronts', ()
   assert.equal(plan.fronts.length, 1);
   assert.equal(plan.icons.filter(i => i.name === 'capital').length, 2);
   assert.ok(plan.icons.some(i => i.name === 'blue_tank_100' && i.x === 200 && i.y === 500));
-  assert.deepEqual(battlefieldPlan(map, 960, 'classic', 1200, [0,1]).fronts, plan.fronts);
+  assert.deepEqual(plan.fills, []);
+  const draft = battlefieldPlan(map, 960, 'classic', 1200, [0,1]);
+  const swap = battlefieldPlan(map, 960, 'classic', 1200, [1,0]);
+  assert.deepEqual(draft.fronts, plan.fronts);
+  assert.ok(draft.fills.every(fill => fill.polygons.length));
+  assert.deepEqual(draft.fills.map(f => f.color), swap.fills.map(f => f.color));
+  assert.deepEqual(draft.fills.map(f => f.polygons), swap.fills.map(f => f.polygons).reverse());
   assert.deepEqual(battlefieldPlan(map, 960, 'classic', 1200, [0,0]).fronts, []);
   const stored = { data: map, width: 960, height: 540, teamCount: 2 };
   assert.deepEqual(battlefieldPlan(mapDataForStorage(cloneStoredMapRecord(stored)), 960, 'classic', 640).fronts, plan.fronts);

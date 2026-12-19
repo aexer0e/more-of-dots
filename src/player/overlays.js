@@ -12,6 +12,17 @@ export const displayOptions = [
   ["players", "Player names", true],
   ["graphs", "Stat graphs", false],
 ];
+// Use one shortcut order for both the keyboard and the layer buttons.
+// Draft shading belongs to the current replay, never the saved layer options.
+export function replayLayers(draft) {
+  const layers = displayOptions.slice();
+  if (draft) {
+    [layers[4], layers[5]] = [layers[5], layers[4]];
+    layers.push(["draftShading", "Team shading"]);
+  }
+  return layers.map(([name, label], index) => ({ name, label, key: String((index + 1) % 10) }));
+}
+
 export const teamColors = SIDE_NAMES;
 const rgb = SIDE_RGB;
 export function iconFor(dot) {

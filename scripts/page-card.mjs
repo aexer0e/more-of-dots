@@ -36,9 +36,9 @@ export async function pageCard(kind, options = {}) {
   const c = canvas.getContext('2d');
   const { map, rect, text, width: measure } = painter(c, data.image);
   const ink = '#0b1526',
-    white = '#ffffff',
-    blue = '#60b6ff',
-    red = '#ff786f';
+    white = '#eef4f0',
+    blue = '#8cc0ee',
+    red = '#ff9694';
   const focus = ['invite', 'legacy', 'archive'].includes(kind)
     ? data.city
     : ['board', 'score', 'lobby', 'resume'].includes(kind)
@@ -52,7 +52,7 @@ export async function pageCard(kind, options = {}) {
   }
   function label(s, x, y, size, color, w, align = 'left', weight = 700) {
     c.save();
-    c.shadowColor = '#050910b0';
+    c.shadowColor = '#09132080';
     c.shadowBlur = 9 * c.getTransform().a;
     c.shadowOffsetY = 3 * c.getTransform().a;
     text(s, x, y, size, color, w, align, weight);
@@ -102,17 +102,18 @@ export async function pageCard(kind, options = {}) {
   }
   map(0, 0, 1200, 630, focus, zoom);
   shadow(0, 630, 0, 260, [
-    [0, '#081120f7'],
-    [0.42, '#081120b0'],
-    [1, '#08112000'],
+    [0, '#101923a6'],
+    [0.42, '#10192368'],
+    [1, '#10192300'],
   ]);
   shadow(0, 0, 0, 140, [
-    [0, '#08112080'],
-    [1, '#08112000'],
+    [0, '#10192335'],
+    [1, '#10192300'],
   ]);
-  const chip = Math.min(1108, measure(tag, 42) + 50);
-  rect(46, 38, chip, 72, accent, 13);
-  text(tag, 46 + chip / 2, 74, 42, ink, chip - 30, 'center');
+  const chip = Math.min(1108, measure(tag, 38, 500) + 42);
+  rect(46, 38, chip, 64, '#10171db5', 13);
+  rect(46, 38, chip, 64, accent + '20', 13);
+  text(tag, 46 + chip / 2, 70, 38, white, chip - 26, 'center', 500);
   if (kind === 'missing') ring(610, 244, 79, white, 8, [18, 22]);
   if (kind === 'board') {
     for (const s of [-1, 1]) {
@@ -126,7 +127,7 @@ export async function pageCard(kind, options = {}) {
     // Fixed slots let the Worker compose any room code using ten rendered digits.
     for (let i = 0; i < 4; i++) label(String(options.digit), 600 + i * 72, 457, 103, white, 71, 'center');
   }
-  label(sub, 48, 556, 46, '#ecf4ff', 1104, 'left', 500);
+  label(sub, 48, 556, 46, '#d6dfe2', 1104, 'left', 500);
 
   return canvas;
 }

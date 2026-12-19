@@ -1,3 +1,4 @@
+import { draftTroops, historySamples } from '../../shared/draft-replay.js';
 // Keep this local experiment off the hosted site. Each browser session keeps
 // its selected dataset when navigating away from Drafting and back.
 export const preview = import.meta.env?.VITE_DRAFT_PREVIEW === "1" && globalThis.location?.origin === "http://localhost:4187";
@@ -30,5 +31,5 @@ export function assumedMatch(replay, map, label) {
   }
   const winner = complete && totals[0] !== totals[1] ? Number(totals[1] > totals[0]) : seed >>> 31;
   return {id:"shared-"+replay.id, sharedId:replay.id, saved:replay.created, frames:replay.frames,
-    map, label, players, winner};
+    map, label, players, winner, teamTroops:draftTroops(players, replay.troops, historySamples)};
 }

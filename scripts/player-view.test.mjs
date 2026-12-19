@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { decodePng } from './recolor-sides.mjs';
+import { Renderer } from '../src/player/local-renderer.js';
 import { zoomView } from '../src/player/view.js';
 import { frontLines } from '../src/player/frontline.js';
 import { SIDE_NAMES, SIDE_RGB } from '../src/shared/sides.js';
@@ -31,6 +32,18 @@ test('team playback separates allied boundaries without moving the solid enemy f
   const ordinary = [];
   assert.equal(frontLines(contours, [], [40, 10], null, ordinary).length, 3);
   assert.deepEqual(ordinary, []);
+});
+
+test('allied dots are 70% of the solid front width and retain their spacing', () => {
+  const renderer = new Renderer({ getContext: () => ({}) });
+  renderer.begin([1920, 1080]);
+  const points = [[10, 20], [300, 20]];
+  renderer.line(points);
+  renderer.alliedBorder(points);
+  const [front, dots] = renderer.draws;
+  assert.equal(dots.type, 'allied-border');
+  assert.equal(dots.width, front.width * 0.7);
+  assert.equal(dots.spacing, 11.7);
 });
 
 test('frame styling follows the original sides even without labels or surviving units', () => {

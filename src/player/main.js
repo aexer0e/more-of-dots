@@ -4,7 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { addFile, chooseReplay as pickReplay, gameAudio as hostAudio, invoke, replayFile } from "./host.js";
 import { leave as leaveForPlay } from "../play/handoff.js";
 import { initializeEngine, player, loadReplay, paint } from "./client.js";
-import { displayOptions } from "./overlays.js";
+import { displayOptions, replayLayers } from "./overlays.js";
 import { ReplaySound } from "./sound.js";
 
 // The hosted site shows the player only on its watch page. It sets these hooks:
@@ -32,7 +32,6 @@ const icons = {
   drop: icon('<path d="M14 3.5H7A1.5 1.5 0 0 0 5.5 5v14A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V8Zm0 0V8h4.5M12 11v6m-2.5-2.5L12 17l2.5-2.5"/>'),
   open: icon('<path d="M3.5 7.5V18a1.5 1.5 0 0 0 1.5 1.5h14a1.5 1.5 0 0 0 1.5-1.5V9.5A1.5 1.5 0 0 0 19 8h-7l-2-2.5H5A1.5 1.5 0 0 0 3.5 7Z"/>'),
 };
-// Rail icons follow the order of displayOptions and their 1–9 shortcuts.
 const layerIcons = {
   orders: '<path d="M5 19 19 5M10 5h9v9"/>',
   health:
@@ -43,6 +42,7 @@ const layerIcons = {
   icons: '<circle cx="12" cy="12" r="8"/><path d="m9 10 3 4 3-4"/>',
   produce: '<path d="M3 20V10l6 4v-4l6 4V5h5v15Z"/>',
   players: '<path d="M4 7V5h16v2M12 5v14M9 19h6"/>',
+  draftShading: '<path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3ZM9 3v15m6-12v15"/>',
   graphs: '<path d="M4 4v16h16M7 15l4-5 3 3 5-6"/>',
 };
 const speeds = [0.25, 0.5, 1, 2, 4, 8, 16];
@@ -211,27 +211,37 @@ function updatePosition(frame) {
   $("seek").setAttribute("aria-valuenow", String(frame));
   $("seek").setAttribute("aria-valuetext", `${seconds(frame)} of ${seconds(last)}`);
 }
-for (const [index, [name, label]] of displayOptions.entries()) {
-  const button = document.createElement("button");
-  button.className = "layer";
-  button.dataset.option = name;
-  button.setAttribute("aria-label", `${label} (${index + 1})`);
-  button.innerHTML = `${icon(layerIcons[name])}<b>${index + 1}</b><span class="layer-tip">${label}<kbd>${index + 1}</kbd></span>`;
-  button.onclick = () => toggleLayer(name);
-  $("layers").append(button);
+let layers = [];
+function setupLayers(draft) {
+  layers = replayLayers(draft);
+  $("layers").replaceChildren(...layers.map(({ name, label, key }) => {
+    const button = document.createElement("button");
+    button.className = "layer";
+    button.dataset.option = name;
+    button.setAttribute("aria-label", `${label} (${key})`);
+    button.innerHTML = `${icon(layerIcons[name])}<b>${key}</b><span class="layer-tip">${label}<kbd>${key}</kbd></span>`;
+    button.onclick = () => toggleLayer(name);
+    return button;
+  }));
+  showLayers();
+}
+function layerState(name) {
+  return name === "draftShading" ? player.info : player.options;
 }
 function showLayers() {
-  for (const button of $("layers").children)
-    button.setAttribute("aria-pressed", String(!!player.options[button.dataset.option]));
+  for (const button of $("layers").children) {
+    const name = button.dataset.option;
+    button.setAttribute("aria-pressed", String(!!layerState(name)[name]));
+  }
 }
 function toggleLayer(name) {
-  player.options[name] = !player.options[name];
+  const state = layerState(name);
+  state[name] = !state[name];
   showLayers();
-  rememberLayers();
+  if (state === player.options) rememberLayers();
   redraw();
   reveal();
 }
-showLayers();
 function redraw() {
   if (player.ready) {
     renderer.invalidate();
@@ -427,6 +437,7 @@ async function openPath(path, draftTeams = null) {
   try {
     resize(false);
     await loadReplay(path, draftTeams);
+    setupLayers(!!draftTeams);
     sound.reset(player.info);
     const names = player.info.playerNames.filter(Boolean).join(" vs ");
     const file = path.split(/[\\/]/).pop();
@@ -624,24 +635,14 @@ addEventListener("keydown", (event) => {
     return;
   }
   if (event.repeat) return;
-  if (event.key === "0" && player.ready && player.info?.draftShading != null &&
-      !event.defaultPrevented && !event.isComposing && !event.ctrlKey && !event.altKey &&
-      !event.metaKey && !event.shiftKey && !event.target?.isContentEditable &&
-      !event.target?.closest?.("input, select, textarea, [role=textbox]")) {
+  const layer = layers.find(({ key }) => key === event.key);
+  if (layer && player.ready && !event.defaultPrevented && !event.isComposing &&
+      !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey &&
+      !event.target?.isContentEditable && !event.target?.closest?.("input, select, textarea, [role=textbox]")) {
     event.preventDefault();
-    player.info.draftShading = !player.info.draftShading;
-    redraw();
-    return;
-  }
-  if (
-    /^[1-9]$/.test(event.key) &&
-    !event.ctrlKey &&
-    !event.altKey &&
-    player.ready
-  ) {
-    event.preventDefault();
-    toggleLayer(displayOptions[Number(event.key) - 1][0]);
+    toggleLayer(layer.name);
     flash("rail");
+    return;
   }
   if (
     event.code === "Space" &&

@@ -52,24 +52,27 @@ export function reduceTroops(values: number[], points = 30): number[] {
 }
 
 /** A curve per side for a picture of this size, scaled so the largest army reaches near the top. A wiped-out side's line stops there. Empty for a side with too few points. */
-export function troopCurves(sides: TroopSides, width: number, height: number): string[] {
+export function troopCurves(sides: TroopSides, width: number, height: number, linear = false): string[] {
   const peak = Math.max(0, ...sides.flat());
   if (!peak) return [];
   const margin = height * 0.03;
   return sides.map((values) => {
     if (values.length < 2) return "";
-    const wiped = values.indexOf(0);
-    const kept = wiped > 0 ? values.slice(0, wiped + 1) : values;
-    return curve(kept.map((value, index): [number, number] => [
+    let last = values.length - 1;
+    // A temporary zero is not an elimination. Stop after the first trailing zero.
+    while (last > 0 && !values[last] && !values[last - 1]) last--;
+    const kept = values.slice(0, last + 1);
+    const points = kept.map((value, index): [number, number] => [
       Math.round((index / (values.length - 1)) * width),
       Math.round(height - margin - (value / peak) * (height - 2 * margin)),
-    ]));
+    ]);
+    return linear ? "M" + points.map(point => point.join(" ")).join("L") : curve(points);
   });
 }
 
 /** One thin line per side, stretched over the whole card. */
-export function troopLinesMarkup(sides: TroopSides): string {
-  const paths = troopCurves(sides, SIZE, SIZE)
+export function troopLinesMarkup(sides: TroopSides, linear = false): string {
+  const paths = troopCurves(sides, SIZE, SIZE, linear)
     .map((path, side) => (path ? `<path class="replay-troop-line troop-side-${side + 1}" d="${path}"/>` : ""))
     .join("");
   return paths ? `<svg viewBox="0 0 ${SIZE} ${SIZE}" preserveAspectRatio="none" aria-hidden="true">${paths}</svg>` : "";

@@ -1,6 +1,9 @@
 // Shared by the site build, desktop, and browser. All positions are in 1200 x 630 card pixels.
+import { draftTroops } from './draft-replay.js';
 import { matchType } from '../../share/src/replay.js';
 import { isNationsGame } from './nations.js';
+
+export const CARD_VERSION = 6;
 
 export function clock(frames) {
   const seconds = Math.floor(frames / 30);
@@ -24,7 +27,7 @@ export function draftTeams(players) {
 
 // Ordinary co-op teammates control a single side. In drafts each player has a
 // separate starting colour, so group by team only after looking up each side.
-export function matchFacts({ players, frames, version, troops, draft, label, mode }, layout) {
+export function matchFacts({ players, frames, version, troops, draft, label, mode, series }, layout) {
   const map = layout?.map;
   const sides = players.length ? players : ['Unknown', 'Unknown'];
   const groups = draft ? draftTeams(draft) : sides.map((name, side) => name.split(' & ').map((name) => ({ name, side })));
@@ -43,20 +46,28 @@ export function matchFacts({ players, frames, version, troops, draft, label, mod
     : isNationsGame(layout?.mode, map)
       ? 'Nations'
       : matchType(layout?.mode, groups.length, Math.max(...groups.map((g) => g.length))).replace(/^(\d+P)$/, '$1 FFA');
-  // Exclude the finish from previews. Keep every side on the same time scale.
-  let lines = troops?.map((row) => row.slice(0, Math.floor(row.length / 4)));
-  if (draft && lines?.length) {
-    const rows = lines;
-    lines = groups.map((group) => rows[0].map((_, i) => group.reduce((n, p) => n + (rows[p.side]?.[i] || 0), 0)));
-  }
+  const lines = draft ? draftTroops(draft, troops) : troops;
   return {
     groups,
     people,
     ffa,
     redLeft,
     lines,
+    charts: series ? seriesCharts(series, sides, frames) : [{ start: 0, end: 1, lines }],
     labels: [clock(frames), mode || format, label || mapName(layout?.ref ?? map?.path), version && 'v' + version].filter(Boolean),
   };
+}
+
+// A series has a combined clock. Keep the gaps between games and carry
+// each player's colour through side swaps without connecting separate matches.
+function seriesCharts(games, players, frames) {
+  let elapsed = 0;
+  return games.map((game) => {
+    const start = elapsed / frames;
+    elapsed += game.frames;
+    const lines = players.map((name) => game.troops?.[game.players.indexOf(name)]);
+    return { start, end: elapsed / frames, lines: lines.every(Boolean) ? lines : null };
+  });
 }
 
 const clamp = (v, low, high) => Math.min(high, Math.max(low, v));
@@ -79,6 +90,8 @@ export function painter(c, image) {
     c.clip();
     c.drawImage(image, sx, sy, sw, sh, x, y, w, h);
     c.restore();
+    // One even veil over the terrain, as on the original shared replay cards.
+    rect(x, y, w, h, 'rgba(13, 20, 26, 0.48)');
   }
   function font(size, weight) {
     c.font = weight + ' ' + size + 'px "Inter Card", sans-serif';
@@ -93,7 +106,7 @@ export function painter(c, image) {
     if (outline) {
       c.save();
       c.strokeStyle = outline;
-      c.lineWidth = 5;
+      c.lineWidth = 3;
       c.lineJoin = 'round';
       c.strokeText(str, x, y, maxWidth);
       c.restore();
@@ -101,8 +114,8 @@ export function painter(c, image) {
     c.fillStyle = color;
     c.fillText(str, x, y, maxWidth);
   }
-  function width(s, size) {
-    font(size, 700);
+  function width(s, size, weight = 700) {
+    font(size, weight);
     return c.measureText(s).width;
   }
   return { c, map, rect, text, width };
@@ -119,77 +132,75 @@ function mapFade(p, x, y, tx, ty, opacity = 0.86, rgb = '3,9,18') {
 // Same edge falloff as Team rails. The order changes with the starting positions,
 // never with the results. Keep the centre clear for the actual map.
 function teamShadows(p, redLeft) {
-  const blue = '8,30,62',
-    red = '66,15,16';
-  mapFade(p, 0, 0, 435, 0, 0.89, redLeft ? red : blue);
-  mapFade(p, 1200, 0, 765, 0, 0.89, redLeft ? blue : red);
+  const blue = '24,57,85',
+    red = '85,33,39';
+  mapFade(p, 0, 0, 435, 0, 0.46, redLeft ? red : blue);
+  mapFade(p, 1200, 0, 765, 0, 0.46, redLeft ? blue : red);
 }
 
 export function drawMatch(c, image, facts) {
   const p = painter(c, image);
   const { map, rect, text, width } = p;
-  const { groups, people, ffa, redLeft, lines, labels } = facts;
+  const { groups, people, ffa, redLeft, charts, labels } = facts;
   const classic = groups.length === 2 && people.length === 2;
   const inset = 40,
-    ink = '#0b1220',
-    white = '#fff';
-  const palette = ['#62b4ff', '#ff7a66', '#dfa2ff', '#ffb35f', '#63ed9f', '#59ddff', '#ffb8db', '#fff169', '#f5b493', '#e4e9ff'];
+    white = '#eef4f0';
+  const palette = ['#8cc0ee', '#ff9694', '#d3a6f2', '#f7b47e', '#8ed9a7', '#80d6e8', '#efbbd3', '#e4db89', '#e0ae90', '#d7dfe9'];
   function header() {
     let x = inset;
-    const widths = labels.map((s) => Math.ceil(width(s, 38)) + 38);
+    const widths = labels.map((s) => Math.ceil(width(s, 36, 500)) + 36);
     const scale = Math.min(1, (1120 - 12 * (labels.length - 1)) / widths.reduce((a, b) => a + b, 0));
     labels.forEach((s, i) => {
       const w = widths[i] * scale;
-      rect(x, 32, w, 63, i ? '#0b1220e8' : '#f2b632', 12);
-      text(s, x + w / 2, 63.5, 38 * scale, i ? white : ink, w - 20, 'center');
+      rect(x, 32, w, 59, i ? '#10171db5' : '#467ba8bf', 12);
+      text(s, x + w / 2, 61.5, 36 * scale, white, w - 20, 'center', 500);
       x += w + 12;
     });
   }
 
   function name(s, x, y, size, color, max, align = 'left') {
     c.save();
-    c.shadowColor = '#000000df';
+    c.shadowColor = '#091320a6';
     c.shadowBlur = 7 * c.getTransform().a;
     c.shadowOffsetY = 2 * c.getTransform().a;
-    text(s, x, y, size, color, max, align, 700, '#06101edb');
+    text(s, x, y, size, color, max, align, 700, '#16202a55');
     c.restore();
   }
   function troops() {
-    const rows = lines;
-    if (!rows?.length) return;
-    const values = rows.flat();
-    const low = Math.min(...values),
-      high = Math.max(...values);
-    const range = Math.max(high - low, high * 0.1, 1);
-    const shift = (high + low) / 2;
-    // Let crowded histories spread out above the player rows. Keep the same
-    // vertical scale for every side, including teams with similar strength.
-    const height = ffa ? 276 : 318;
-    const center = ffa ? 275 : 319;
-    const w = rows.length > 5 ? 7.5 : rows.length > 2 ? 9 : 11;
+    const bottom = ffa ? 436 : classic ? 482 : 534;
+    const height = bottom - 120;
     c.save();
     c.lineJoin = c.lineCap = 'round';
-    rows.forEach((row, i) => {
-      if (row.length < 2) return;
-      c.beginPath();
-      const step = 1200 / (row.length - 1);
-      const y = row.map((v) => center + ((shift - v) * height) / range);
-      c.moveTo(0, y[0]);
-      for (let j = 1; j < row.length; j++) {
-        const x = j * step;
-        const from = y[j - 1],
-          to = y[j];
-        const a = (to - (y[j - 2] ?? from)) / 6;
-        const b = ((y[j + 1] ?? to) - from) / 6;
-        c.bezierCurveTo(x - (step * 2) / 3, from + a, x - step / 3, to - b, x, to);
-      }
-      c.lineWidth = w + (rows.length > 5 ? 5 : 6);
-      c.strokeStyle = '#040a16e6';
-      c.stroke();
-      c.lineWidth = w;
-      c.strokeStyle = palette[i];
-      c.stroke();
-    });
+    for (const { start, end, lines } of charts) {
+      if (!lines?.length) continue;
+      // A shared zero baseline preserves relative army sizes. Straight segments
+      // keep interpolated points within the sampled range even at sharp turns.
+      let peak = 0;
+      for (const row of lines) for (const value of row) peak = Math.max(peak, value);
+      if (!peak) continue;
+      const w = lines.length > 5 ? 4.5 : lines.length > 2 ? 5.5 : 7;
+      const x0 = 1200 * start + (start > 0 ? 6 : 0);
+      const x1 = 1200 * end - (end < 1 ? 6 : 0);
+      if (x1 <= x0) continue;
+      lines.forEach((row, i) => {
+        if (row.length < 2 || !row.some(Boolean)) return;
+        const step = (x1 - x0) / (row.length - 1);
+        let last = row.length - 1;
+        while (last > 0 && !row[last] && !row[last - 1]) last--;
+        c.beginPath();
+        for (let j = 0; j <= last; j++) {
+          const y = bottom - (row[j] / peak) * height;
+          if (j === 0) c.moveTo(x0, y);
+          else c.lineTo(x0 + j * step, y);
+        }
+        c.lineWidth = w + 3;
+        c.strokeStyle = '#101b2859';
+        c.stroke();
+        c.lineWidth = w;
+        c.strokeStyle = palette[i] + 'e6';
+        c.stroke();
+      });
+    }
     c.restore();
   }
   function rails() {
@@ -234,7 +245,7 @@ export function drawMatch(c, image, facts) {
   }
   function label(str, x, y, size = 38, color = white, width = 1100, align = 'left', weight = 700) {
     c.save();
-    c.shadowColor = 'rgba(1,7,16,.85)';
+    c.shadowColor = 'rgba(1,7,16,.50)';
     c.shadowBlur = 6 * c.getTransform().a;
     c.shadowOffsetY = 2 * c.getTransform().a;
     text(str, x, y, size, color, width, align, weight);
@@ -242,7 +253,7 @@ export function drawMatch(c, image, facts) {
   }
   function duel() {
     const names = groups.map((g) => g[0].name);
-    const colors = ['#72b7ff', '#ff8177'];
+    const colors = palette.slice(0, 2);
     if (redLeft) {
       names.reverse();
       colors.reverse();
@@ -262,14 +273,14 @@ export function drawMatch(c, image, facts) {
   map(0, 0, 1200, 630);
   if (ffa) {
     const fade = c.createLinearGradient(0, 630, 0, 280);
-    fade.addColorStop(0, '#0b1220f7');
-    fade.addColorStop(0.46, '#0b1220c6');
-    fade.addColorStop(1, '#0b122000');
+    fade.addColorStop(0, '#101923ac');
+    fade.addColorStop(0.46, '#10192373');
+    fade.addColorStop(1, '#10192300');
     rect(0, 0, 1200, 630, fade);
   } else {
     teamShadows(p, redLeft);
-    mapFade(p, 0, 0, 0, 189, 0.82);
-    mapFade(p, 0, 630, 0, classic ? 425 : 520, 0.95);
+    mapFade(p, 0, 0, 0, 189, 0.25);
+    mapFade(p, 0, 630, 0, classic ? 395 : 520, classic ? 0.56 : 0.28);
   }
   troops();
   if (classic) duel();

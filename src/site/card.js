@@ -1,7 +1,7 @@
 import { battlefieldPlan, paintFormation, replayLayout } from "../shared/battlefield.js";
 import { drawMatch, matchFacts } from "../shared/preview-card.js";
 
-export const CARD_VERSION = 5;
+export { CARD_VERSION } from "../shared/preview-card.js";
 
 let fonts;
 // The card's font is published beside the site (og/Inter-*.ttf).

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { draftTroops, historySamples, validTeamTroops } from "../src/shared/draft-replay.js";
 import { SIDE_RGB } from "../src/shared/sides.js";
 import { lobbyRows } from "../src/site/drafting/lobby.js";
 import { standings, draftMode, canRecord, territoryCentres, placeMapLabels } from "../src/site/drafting/stats.js";
@@ -36,6 +37,34 @@ test("wins apply to every winning colour, only on the map and in games it played
 });
 
 import { statsOf, teamTotals } from "../src/player/stats-graph.js";
+import { replayLayers, drawTerritoryLabels } from "../src/player/overlays.js";
+
+test("draft replays add shading and put stats on 5 without changing the ordinary rail", () => {
+  const keys = draft => replayLayers(draft).map(({ key, name }) => key + ":" + name);
+  const ordinary = keys(false);
+  assert.deepEqual(ordinary.slice(4, 6), ["5:icons", "6:stats"]);
+  assert.equal(ordinary.length, 9);
+  assert.deepEqual(keys(true), [
+    ...ordinary.slice(0, 4), "5:stats", "6:icons", ...ordinary.slice(6), "0:draftShading",
+  ]);
+  assert.deepEqual(keys(false), ordinary);
+});
+
+test("territory stats work without names and skip eliminated players", () => {
+  const state = {
+    dots: [{health:1,color:0}, {health:0,color:1}],
+    core: {
+      centres: [[300,400],[900,500]], strength: [3440,0], troop_casualties: [62,100],
+      economy: {fields:{zrtyz:[448,0],zasdxz:[[7],[0]]}},
+    },
+  };
+  const lines = [];
+  const renderer = {text: (name, value) => lines.push([name, value])};
+  drawTerritoryLabels(renderer, state, [1920,1080], {stats:false});
+  assert.deepEqual(lines, []);
+  drawTerritoryLabels(renderer, state, [1920,1080], {stats:true});
+  assert.deepEqual(lines, [["0troops","344k"], ["0funds","448 (+7)"], ["0casualties","6.20k"]]);
+});
 
 test("4v4 and 5v5 replay graphs combine active colours without changing ordinary samples", () => {
   const state = {
@@ -149,4 +178,19 @@ test("map labels keep the exact centre where possible and clear edges and neighb
   const overlap = placeMapLabels([tag(100,60),tag(100,60)],300,160);
   assert.equal(overlap.length,2);
   assert.equal(Math.abs(overlap[0].top-overlap[1].top),24);
+});
+
+test("draft history samples both teams at the same times from start to finish", () => {
+  const players = [{side:2,team:0}, {side:0,team:1}, {side:1,team:0}];
+  const strength = [1,2,3].map(n => Array.from({length:1215}, (_, i) => n * (i + 1)));
+  const lines = draftTroops(players, strength, historySamples);
+  assert.ok(validTeamTroops(lines));
+  assert.equal(lines[0].length, 180);
+  assert.deepEqual(lines.map(row => [row[0], row.at(-1)]), [[5,6075], [1,1215]]);
+  assert.deepEqual(lines[0], lines[1].map(n => n * 5));
+  assert.equal(draftTroops(players, strength)[0].length, 1215);
+  assert.equal(draftTroops(players, strength.slice(1)), null);
+  assert.equal(draftTroops(players.slice(0,1), strength), null);
+  assert.equal(validTeamTroops(strength.slice(0,2)), false);
+  assert.equal(validTeamTroops([[2,3],[2,-1]]), false);
 });

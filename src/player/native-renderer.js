@@ -1,5 +1,7 @@
 import { invoke } from "./worker-ipc.js";
 
+const FRONT_WIDTH = 8;
+
 // Drawing commands come exclusively from the independently simulated replay.
 export class Renderer {
   constructor(canvas) {
@@ -98,7 +100,14 @@ export class Renderer {
   hudDot(position, radius, color) {
     this.draws.push({ type: "huddot", position, radius, color });
   }
-  line(points, color = [0, 0, 0, 1], width = 8, smooth = 1) {
+  alliedBorder(points) {
+    if (points.length < 2) return;
+    this.draws.push({
+      type: "allied-border", points, color: [0.03, 0.05, 0.1, 0.55],
+      width: FRONT_WIDTH * 0.7, spacing: 11.7,
+    });
+  }
+  line(points, color = [0, 0, 0, 1], width = FRONT_WIDTH, smooth = 1) {
     if (points.length < 2) return;
     for (let pass = 0; pass < smooth; pass++) {
       const refined = [points[0].map(Math.fround)];

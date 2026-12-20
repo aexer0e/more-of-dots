@@ -58,11 +58,6 @@ export async function pageCard(kind, options = {}) {
     text(s, x, y, size, color, w, align, weight);
     c.restore();
   }
-  function shadow(x, y, endX, endY, stops) {
-    const g = c.createLinearGradient(x, y, endX, endY);
-    for (const [at, color] of stops) g.addColorStop(at, color);
-    rect(0, 0, 1200, 630, g);
-  }
   function disk(x, y, r, color) {
     dot(x, y + 5, r + 4, '#020b1880');
     dot(x, y, r + 3, ink);
@@ -101,15 +96,6 @@ export async function pageCard(kind, options = {}) {
     rect(x - 17, y + 15, 34, 5, ink);
   }
   map(0, 0, 1200, 630, focus, zoom);
-  shadow(0, 630, 0, 260, [
-    [0, '#101923a6'],
-    [0.42, '#10192368'],
-    [1, '#10192300'],
-  ]);
-  shadow(0, 0, 0, 140, [
-    [0, '#10192335'],
-    [1, '#10192300'],
-  ]);
   const chip = Math.min(1108, measure(tag, 38, 500) + 42);
   rect(46, 38, chip, 64, '#10171db5', 13);
   rect(46, 38, chip, 64, accent + '20', 13);

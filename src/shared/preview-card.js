@@ -4,7 +4,7 @@ import { matchType } from '../../share/src/replay.js';
 import { isNationsGame } from './nations.js';
 import { mapCodeLabel } from './map-codes.js';
 
-export const CARD_VERSION = 7;
+export const CARD_VERSION = 8;
 
 export function clock(frames) {
   const seconds = Math.floor(frames / 30);
@@ -116,7 +116,7 @@ export function painter(c, image) {
     c.drawImage(image, sx, sy, sw, sh, x, y, w, h);
     c.restore();
     // One even veil over the terrain, as on the original shared replay cards.
-    rect(x, y, w, h, 'rgba(13, 20, 26, 0.48)');
+    rect(x, y, w, h, 'rgba(8, 10, 9, 0.55)');
   }
   function font(size, weight) {
     c.font = weight + ' ' + size + 'px "Inter Card", sans-serif';
@@ -146,26 +146,8 @@ export function painter(c, image) {
   return { c, map, rect, text, width };
 }
 
-function mapFade(p, x, y, tx, ty, opacity = 0.86, rgb = '3,9,18') {
-  const g = p.c.createLinearGradient(x, y, tx, ty);
-  g.addColorStop(0, 'rgba(' + rgb + ',' + opacity + ')');
-  g.addColorStop(0.42, 'rgba(' + rgb + ',' + opacity * 0.72 + ')');
-  g.addColorStop(1, 'rgba(' + rgb + ',0)');
-  p.rect(0, 0, 1200, 630, g);
-}
-
-// Same edge falloff as Team rails. The order changes with the starting positions,
-// never with the results. Keep the centre clear for the actual map.
-function teamShadows(p, redLeft) {
-  const blue = '24,57,85',
-    red = '85,33,39';
-  mapFade(p, 0, 0, 435, 0, 0.46, redLeft ? red : blue);
-  mapFade(p, 1200, 0, 765, 0, 0.46, redLeft ? blue : red);
-}
-
 export function drawMatch(c, image, facts) {
-  const p = painter(c, image);
-  const { map, rect, text, width } = p;
+  const { map, rect, text, width } = painter(c, image);
   const { groups, people, ffa, redLeft, charts, labels, version } = facts;
   const classic = groups.length === 2 && people.length === 2;
   const inset = 40,
@@ -304,17 +286,6 @@ export function drawMatch(c, image, facts) {
     label(names[1], middle + gap / 2, 551, size, colors[1], widths[1] * scale + 1);
   }
   map(0, 0, 1200, 630);
-  if (ffa) {
-    const fade = c.createLinearGradient(0, 630, 0, 280);
-    fade.addColorStop(0, '#101923ac');
-    fade.addColorStop(0.46, '#10192373');
-    fade.addColorStop(1, '#10192300');
-    rect(0, 0, 1200, 630, fade);
-  } else {
-    teamShadows(p, redLeft);
-    mapFade(p, 0, 0, 0, 189, 0.25);
-    mapFade(p, 0, 630, 0, classic ? 395 : 520, classic ? 0.56 : 0.28);
-  }
   troops();
   if (classic) duel();
   else if (ffa) ffaRows();

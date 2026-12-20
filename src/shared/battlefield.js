@@ -32,9 +32,9 @@ export function replayLayout(replay, deployments, geo) {
 
 // One even-odd fill per team keeps holes and allied boundaries consistent
 // across draft thumbnails, browser shares and server-rendered cards.
-export function draftFills(contours, teams) {
+export function draftFills(contours, teams, opacity = 0.56) {
   if (!teams) return [];
-  return ["rgba(16,64,255,0.56)", "rgba(255,16,24,0.56)"].map((color, team) => ({
+  return ["rgba(16,64,255," + opacity + ")", "rgba(255,16,24," + opacity + ")"].map((color, team) => ({
     color, polygons: contours.flatMap((polygons, side) => teams[side] === team ? polygons : []),
   }));
 }
@@ -50,7 +50,8 @@ export function battlefieldPlan(map, width, mode, outputWidth, teams = null) {
   if (territory) {
     const { owners, width: cols, height: rows } = territory;
     const contours = infantry.map((_, side) => extract(owners, side, cols, rows));
-    fills = draftFills(contours, teams);
+    // Match cards keep a lighter territory tint than the Past matches thumbnails.
+    fills = draftFills(contours, teams, 0.16);
     const dots = infantry.flatMap((light, color) =>
       [...light, ...(tanks[color] ?? [])].map((position) => ({ position, color, health: 1 })),
     );

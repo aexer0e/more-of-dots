@@ -10,7 +10,7 @@ interface BattlefieldPlan {
   stroke: number;
   radius: number;
 }
-export function draftFills(contours: number[][][][], teams: (number | null)[]): BattlefieldPlan["fills"];
+export function draftFills(contours: number[][][][], teams: (number | null)[], opacity?: number): BattlefieldPlan["fills"];
 export function battlefieldPlan(
   map: MapData,
   width: number,

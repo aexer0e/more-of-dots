@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import deployments from '../engine/maps/deployments.json' with { type: 'json' };
-import { matchFacts, mapName, previewMap } from '../src/shared/preview-card.js';
+import { createCanvas } from '@napi-rs/canvas';
+import { drawMatch, matchFacts, mapName, previewMap } from '../src/shared/preview-card.js';
 
 test('Duel starts with time, follows the starting sides and leaves results out', () => {
   const layout = { mode: 'blitz', ref: 'assets/maps/map38.png', map: { infantry: [[[200, 0]], [[100, 0]]] } };
@@ -138,4 +139,19 @@ test('draft codes resolve verified aliases and never expose a hash', () => {
   assert.equal(previewMap({ mapKey, codes: {}, label: '#db68f0f57b' }), 'Custom map');
   assert.equal(previewMap({ mapKey, codes: {}, label: '0052' }), '0052');
   assert.equal(previewMap({ mapKey, codes }), '6451');
+});
+
+test('match backgrounds keep the same shade from edge to edge', () => {
+  const field = createCanvas(1200, 630);
+  const terrain = field.getContext('2d');
+  terrain.fillStyle = '#91bb72';
+  terrain.fillRect(0, 0, 1200, 630);
+  for (const players of [['A', 'B'], ['A & B', 'C & D'], ['A', 'B', 'C', 'D']]) {
+    const ctx = createCanvas(1200, 630).getContext('2d');
+    drawMatch(ctx, field, matchFacts({ players, frames: 900 }, {}));
+    const pixel = (x, y) => ctx.getImageData(x, y, 1, 1).data;
+    for (const [x, y] of [[4, 200], [1195, 200], [600, 4], [1195, 625]]) {
+      assert.deepEqual(pixel(x, y), pixel(600, 200));
+    }
+  }
 });

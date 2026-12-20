@@ -84,7 +84,7 @@ The desktop app, browser and build all use `src/shared/preview-card.js` with Int
 
 For a new design, increment `CARD_VERSION`, publish the site, then deploy the Worker. Existing desktop versions can keep sharing the same links. No desktop release is required.
 
- Draft cards shade starting territory with the same team colors as Past matches. Past matches stores up to 180 evenly spaced samples per team, including the first and last. Embeds use the full replay history. To regenerate older public previews, run `node share/scripts/preview-cards.mjs` with a release build of replay-sim, inspect the images in `build/preview-v7`, then use `--publish` to update the images and backfill the draft troop histories. Local review comments stay under `runtime/`.
+Embed backgrounds use a uniform shade across the map. Draft cards keep the same starting territories as Past matches with a lighter tint. Past matches stores up to 180 evenly spaced samples per team, including the first and last. Embeds use the full replay history. To regenerate older public previews, run `node share/scripts/preview-cards.mjs` with a release build of replay-sim, inspect the images in `build/preview-v8`, then use `--publish` to update the images and backfill the draft troop histories. Local review comments stay under `runtime/`.
 
 Chat apps keep a link's preview for a while, so a changed page can show its old preview in a link posted before.
 

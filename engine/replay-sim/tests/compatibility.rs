@@ -725,6 +725,44 @@ fn historical_retreat_divides_before_scaling_its_escape_waypoint() {
 }
 
 #[test]
+fn opposite_mountain_contacts_block_a_tank_without_an_arbitrary_slide() {
+    // 1.5.2 draft 15e3ee8d, tank 370, frame 4802. Reproduce just the
+    // terrain samples around the tank, translated to a small patch of hill.
+    let mut root = fixture();
+    root["version"] = json!("1.5.2");
+    let mut replay = read(&root);
+    let start = v(50.99, 50.46);
+    let mut tank = Unit::new(0, 0, UnitType::Tank, start, 200.0);
+    tank.path = vec![v(83.0, 39.0)];
+    replay.units = vec![tank];
+    let mut terrain = replay.map.surface;
+    for rgb in terrain.pixels.chunks_exact_mut(3) {
+        rgb.copy_from_slice(&[136, 138, 135]);
+    }
+    // The edge check alone has no perimeter contacts and must allow motion.
+    for (x, y) in [(51, 58), (50, 58)] {
+        let i = 3 * (y * terrain.width + x);
+        terrain.pixels[i..i + 3].copy_from_slice(&[109, 107, 111]);
+    }
+    let raster = |surface: &replay_sim::surface::MapSurface| surface.rasterize(&[], &[], surface.width, surface.height, true).unwrap();
+    replay.map.surface = raster(&terrain);
+    step(&mut replay, &speed(0.2), &mut || 0.5);
+    assert_eq!(replay.units[0].position, v(51.18, 50.39));
+
+    // Perimeter samples 10, 11, 26 and 27 form two opposing pairs.
+    for (x, y) in [(46, 61), (44, 60), (55, 39), (57, 40)] {
+        let i = 3 * (y * terrain.width + x);
+        terrain.pixels[i..i + 3].copy_from_slice(&[109, 107, 111]);
+    }
+    replay.map.surface = raster(&terrain);
+    replay.units[0].position = start;
+    step(&mut replay, &speed(0.2), &mut || 0.5);
+    assert_eq!(replay.units[0].position, start);
+    assert_eq!(replay.units[0].stuck_timer, 1);
+    assert_eq!(replay.units[0].path_index, 0);
+}
+
+#[test]
 fn nearby_mountain_with_no_perimeter_push_keeps_the_forward_proposal() {
     // Native June replay 0914efce, unit 30, frames 6797 -> 6798.
     let mut replay = historical_map_31();

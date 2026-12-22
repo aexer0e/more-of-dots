@@ -244,6 +244,12 @@ impl Replay {
         version_below(&self.version, [1, 3, -1, -1]) != Some(true)
     }
 
+    /// The Rust core introduced in 1.5.1 blocks a move when mountain
+    /// contacts have no net direction. Older cores used the NumPy sum as-is.
+    pub fn blocks_balanced_mountains(&self) -> bool {
+        version_below(&self.version, [1, 5, 1, -1]) == Some(false)
+    }
+
     pub fn full_precision_positions(&self) -> bool {
         version_below(&self.version, [1, 2, 23, -1]) == Some(true)
     }

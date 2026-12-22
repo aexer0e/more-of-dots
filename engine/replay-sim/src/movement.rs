@@ -134,6 +134,7 @@ pub fn step(replay: &mut Replay, speed_for: &dyn Fn(&Unit, &MapSurface) -> f64, 
     let surface = &replay.map.surface;
     let (map_w, map_h) = (replay.map.width as f64, replay.map.height as f64);
     let full_precision = replay.full_precision_positions();
+    let block_balanced_push = replay.blocks_balanced_mountains();
     let rounded_retreat = replay.rounded_retreat_comparison();
     let conditional_rolls = replay.conditional_retreat_rolls();
     // Every array is indexed by unit id and only ever read for living units, so
@@ -319,6 +320,13 @@ pub fn step(replay: &mut Replay, speed_for: &dyn Fn(&Unit, &MapSurface) -> f64, 
             }
         }
         let push = Vec2::new(sum_perimeter_offsets(&mountain_x[..selected]), sum_perimeter_offsets(&mountain_y[..selected]));
+        // Opposite mountain samples can cancel to within floating-point noise.
+        // The Rust game core holds the unit here. Normalizing the residual
+        // would invent a slide direction. An empty perimeter still moves on.
+        if block_balanced_push && selected > 0 && push.length_squared() < 1e-18 {
+            s.proposals[i] = s.positions[i];
+            continue;
+        }
         let desired = s.proposals[i] - s.positions[i];
         let Some((slide, length, direction)) = mountain_projection(desired, push) else { continue };
         if length <= 0.01 {

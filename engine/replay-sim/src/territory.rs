@@ -1030,8 +1030,10 @@ pub fn place_centres(grid: &LabelGrid, changed: &[bool], centres: &mut [Option<(
         for i in 0..runs.len() {
             if parent[i] as usize == largest || find(parent, i as u32) as usize == largest {
                 let (x, top, bottom) = runs[i];
-                let base = (x as usize - px0 + 1) * ph + 1 - py0;
-                d[base + top as usize..=base + bottom as usize].fill(u32::MAX);
+                // A piece near the bottom of the map can start below the
+                // entire first padded column. Subtract its origin from y only.
+                let base = (x as usize - px0 + 1) * ph + 1;
+                d[base + (top as usize - py0)..=base + (bottom as usize - py0)].fill(u32::MAX);
             }
         }
         for x in 1..=bw {

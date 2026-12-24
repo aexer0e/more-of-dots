@@ -3,8 +3,9 @@
 // stops sharing it. A replay is stored once, under the start of its SHA-256, with
 // the details the home page shows so the list never has to open the files.
 import { matchType } from "../replays/filters";
-import { needsSupplyRefresh } from "../replays/troop-lines";
+import { needsMountainRefresh, needsSupplyRefresh } from "../replays/troop-lines";
 import { isNationsGame, NATIONS_MODE, nationCell, nationsKey } from "../shared/nations.js";
+import { needsEventRefresh, replayFrames } from "../shared/replay-events.js";
 const DATABASE = "wod-replays",
   STORE = "replays";
 
@@ -31,7 +32,7 @@ async function run(mode, action) {
 // Keep the replay and its sharing token. Only the lines and preview need to be
 // regenerated when this browser next shows the replay.
 function currentRecord(record) {
-  if (record && needsSupplyRefresh(record)) {
+  if (record && (needsSupplyRefresh(record) || needsMountainRefresh(record) || needsEventRefresh(record))) {
     delete record.troops;
     if (record.shared) {
       delete record.shared.troops;
@@ -86,7 +87,8 @@ export async function readHeader(bytes) {
     players: teams.map((team) => team.join(" & ")),
     version: replay.version ?? null,
     blitzChecked: true,
-    frames: Number(replay.end) || 0,
+    eventsChecked: true,
+    frames: replayFrames(replay),
     mode: matchType(typeof replay.mode === "string" ? replay.mode : null, teams.length, Math.max(1, ...teams.map((team) => team.length))),
     custom: Boolean(surface),
     // The kind of map, as the Map filter shows it: vanilla, custom or nations.

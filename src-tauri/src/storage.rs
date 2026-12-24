@@ -166,9 +166,15 @@ impl AppStorage {
             .truncate(false)
             .open(root.join(".storage-budget.lock"))
             .map_err(|e| e.to_string())?;
-        lock.try_lock().map_err(|_| {
-            "More of Dots is already running. Close its other instance first.".to_string()
-        })?;
+        // An app that restarts itself may still be closing.
+        let mut tries = 0;
+        while lock.try_lock().is_err() {
+            tries += 1;
+            if tries > 30 {
+                return Err("More of Dots is already running. Close its other instance first.".to_string());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
         remove_simulations(&root);
         let storage = Arc::new(Self {
             root,

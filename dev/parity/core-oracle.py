@@ -43,6 +43,29 @@ def load(path):
     return json.loads(gzip.decompress(data) if data[:2] == b'\x1f\x8b' else data)
 
 
+def events(rep):
+    """The replay's commands by frame, as the core takes them since 1.5.3
+    ({"orders": [...], "production": [...]}), and its last frame. Earlier replays
+    are converted."""
+    frames, end = {}, rep.get('end')
+    for key, entry in rep.items():
+        if not key.isdigit() or not isinstance(entry, dict):
+            continue
+        if 'content' in entry:
+            frames[int(key)] = entry['content']
+            if entry.get('type') == 'match_over' and 'end' not in rep:
+                end = max(end or 0, int(key))
+            continue
+        orders, production = [], []
+        for name, value in entry.items():
+            if name.isdigit():
+                orders.append({'index': int(name), 'path': value})
+            elif name.startswith('production'):
+                production.append({('production_zone' if k == 'zone' else k): v for k, v in value.items()})
+        frames[int(key)] = {**({'orders': orders} if orders else {}), **({'production': production} if production else {})}
+    return frames, int(end if end is not None else max(frames, default=0))
+
+
 def engine_setup(path):
     terrain_path = os.path.join(tempfile.gettempdir(), 'oracle-terrain-%d.bin' % os.getpid())
     proc = subprocess.run([ENGINE, path, '--max-frame', '0', '--game-dir', GAME, '--export-terrain', terrain_path, '-o', '-'],
@@ -97,13 +120,13 @@ def main():
     args = ap.parse_args()
     rep = load(args.replay)
     world = build(args.replay)
-    end = int(rep.get('end', 0))
+    frames, end = events(rep)
     last = end if args.frames is None else min(end, args.frames)
     out = open(args.out, 'w') if args.out else None
     t0 = time.time()
     winner_at = None
     for frame in range(last + 1):
-        data = rep.get(str(frame))
+        data = frames.get(frame)
         if data:
             world.unpack_data(data)
         snap = world.snapshot(10 ** 9)
@@ -111,10 +134,10 @@ def main():
             print({k: (type(v).__name__, (v[:3] if isinstance(v, list) else v)) for k, v in snap.items()})
         if out and frame % args.every == 0:
             out.write(json.dumps({'frame': frame, 'snap': snap}) + '\n')
-        fighting, produced, winner, casualties = world.update()
+        winner = world.update()[2]
         if winner is not None and winner_at is None:
             winner_at = (frame, winner)
-    print(json.dumps({'end': end, 'result': rep.get('result'), 'winner_at': winner_at, 'seconds': round(time.time() - t0, 1)}))
+    print(json.dumps({'end': end, 'result': rep.get('result', frames.get(end, {}).get('result')), 'winner_at': winner_at, 'seconds': round(time.time() - t0, 1)}))
 
 
 if __name__ == '__main__':

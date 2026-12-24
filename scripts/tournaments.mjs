@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { replayFrames } from '../src/shared/replay-events.js';
 
 const lower = (name) => String(name ?? '').trim().toLowerCase();
 
@@ -26,7 +27,7 @@ export function readReplayHeader(bytes) {
   return {
     players: teams.map((team) => team.join(' & ')),
     version: replay.version ?? null,
-    frames: Number(replay.end) || 0,
+    frames: replayFrames(replay),
     // Maps are named after their cities per player: 12 cities is "6 City".
     map: cities ? `${cities / 2} City` : null,
     surface: typeof map?.map_surface === 'string' ? map.map_surface : null,

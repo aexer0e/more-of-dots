@@ -62,7 +62,7 @@ export async function addCard(id: string, details: () => Promise<CardDetails>) {
   try {
     const card = await details();
     // The card's troop lines are kept with the replay, so the site's list can draw them.
-    if (!record.troops && card.troops?.length) {
+    if (!record.troops && card.troops?.some((side) => side.length)) {
       await request(`/replays/${id}/troops`, {
         method: "PUT",
         headers: { Authorization: `Bearer ${record.token}`, "Content-Type": "application/json" },

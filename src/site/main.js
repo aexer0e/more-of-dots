@@ -22,6 +22,7 @@ import { addFile } from "../player/host.js";
 // After the player's styles, so the site's win where both style an element.
 import "./site.css";
 import { addReplay, getReplay, listReplays, refreshDetails, removeReplay, saveReplay } from "./library.js";
+import { needsEventRefresh } from "../shared/replay-events.js";
 import { downloadLink, fetchShared, listShared, suggestShared, thumbLink, unshareReplay } from "./share.js";
 import { addTroops, copy, copyShareLink, downloadKept, identityPicture, mapIdentity, mapKeys, mapLabel, mapName, mapPicture, publishedMaps, replayTroops, shareLink } from "./sharing.js";
 import { box, connect, layout, nextMatches, roundName, sides } from "./bracket.js";
@@ -979,8 +980,9 @@ async function renderMine() {
   const element = $("#mine");
   if (!element) return;
   let list = await listReplays().catch(() => []);
-  // Refresh old map metadata and recheck early 1.5.2 imports classified by team size.
-  const older = list.filter((r) => !("mapKey" in r) || !("kind" in r) || (r.version === "1.5.2" && !r.blitzChecked));
+  // Refresh old map metadata, recheck early 1.5.2 imports classified by team size, and
+  // read the length of 1.5.3 replays added before the site knew their format.
+  const older = list.filter((r) => !("mapKey" in r) || !("kind" in r) || (r.version === "1.5.2" && !r.blitzChecked) || needsEventRefresh(r));
   if (older.length) {
     const refreshed = await Promise.all(older.map((r) => refreshDetails(r).catch(() => r)));
     list = list.filter((r) => !older.includes(r)).concat(refreshed);

@@ -11,7 +11,7 @@ The hosted player can continue a replay as a live match. Pause on a frame and ch
 | `share/src/match.js` | The `MatchRoom` Durable Object: one room per match, at `/matches/new` and `/matches/<code>` on the share worker. Codes are four digits. |
 | `play.html`, `src/play/`, `public/play-assets/` | The play page at `play?room=1234`: lobby, simulation worker, battlefield, controls, sounds. The share worker serves it at `play`; GitHub Pages serves `play.html` at that address too. |
 | `src/play/handoff.js` | Passes the replay and frame from the player to the play page through IndexedDB |
-| `src/play/replay-file.js` | Saves a finished match as a `.rep` |
+| `src/play/replay-file.js` | Saves a finished match as a `.rep`, in the format of the replay it continues (`src/shared/replay-events.js`) |
 | `scripts/play-orders.test.mjs` | Tests for the order rules |
 
 ## Turns

@@ -22,6 +22,15 @@ const STORE: &str = "lines.jsonl";
 /// replays written since War of Dots 1.5.1.2, which finds supply groups
 /// differently: those replays are simulated again, and every other line is kept.
 const CELL_GROUPS_DONE: &str = "cell-groups.done";
+/// Written once the store has dropped the empty lines an earlier engine made for
+/// replays of War of Dots 1.5.3, whose commands and end it could not read.
+const MATCH_EVENTS_DONE: &str = "match-events.done";
+/// Written once the store has dropped the lines made for replays written since
+/// War of Dots 1.5.1 before the engine matched its rule for mountain contacts that
+/// cancel out.
+const BALANCED_MOUNTAINS_DONE: &str = "balanced-mountains.done";
+/// When 1.5.1 was released (2026-12-12 17:08:43 UTC).
+const BALANCED_MOUNTAINS_SINCE: u64 = 1_797_095_323;
 /// Points kept per side, enough for a smooth line across a card.
 const POINTS: usize = 30;
 /// Replays simulated at once, so the library stays responsive.
@@ -109,36 +118,54 @@ fn troop_lines(app: &AppHandle, store: &Path, replay: &Path) -> Result<Vec<Vec<u
     Ok(sides)
 }
 
-/// Whether the replay with this hash was written since 1.5.1.2, from the gzip
+/// Whether the replay with this hash was written since then, from the gzip
 /// header of its backup. Replays without a backup or a header time are kept.
-fn written_since_cell_groups(backups: &HashMap<String, PathBuf>, hash: &str) -> bool {
+fn written_since(since: u64, backups: &HashMap<String, PathBuf>, hash: &str) -> bool {
     let Some(path) = backups.get(&hash.to_ascii_lowercase()) else { return false };
     let mut header = [0u8; 10];
     let read = fs::File::open(path).and_then(|mut file| file.read_exact(&mut header));
-    read.is_ok() && gzip_time(&header).is_some_and(|time| u64::from(time) >= CELL_GROUPS_SINCE)
+    read.is_ok() && gzip_time(&header).is_some_and(|time| u64::from(time) >= since)
 }
 
-/// Drops, once, the stored lines of replays written since 1.5.1.2 (see
+/// Drops, once, the stored lines of replays written since then (see
 /// `CELL_GROUPS_DONE`), finding each replay by its hash among the backups.
-fn drop_cell_group_lines(folder: &Path, backup_dir: &Path) -> Result<(), String> {
-    let done = folder.join(CELL_GROUPS_DONE);
+fn drop_lines_since(folder: &Path, backup_dir: &Path, done: &str, since: u64) -> Result<(), String> {
+    if folder.join(done).exists() {
+        return Ok(());
+    }
+    let backups: HashMap<String, PathBuf> = if folder.join(STORE).exists() {
+        fs::read_dir(backup_dir)
+            .map_err(|error| error.to_string())?
+            .flatten()
+            .map(|entry| entry.path())
+            .filter_map(|path| Some((path.file_stem()?.to_str()?.to_ascii_lowercase(), path)))
+            .collect()
+    } else {
+        HashMap::new()
+    };
+    drop_lines(folder, done, |line| line["h"].as_str().is_some_and(|hash| written_since(since, &backups, hash)))
+}
+
+/// Drops, once, the stored lines without a single point (see `MATCH_EVENTS_DONE`).
+fn drop_empty_lines(folder: &Path) -> Result<(), String> {
+    drop_lines(folder, MATCH_EVENTS_DONE, |line| {
+        line["s"].as_array().is_some_and(|sides| sides.iter().all(|side| side.as_array().is_some_and(Vec::is_empty)))
+    })
+}
+
+/// Removes the stored lines `outdated` picks, unless the marker file `done` says it was done before.
+fn drop_lines(folder: &Path, done: &str, outdated: impl Fn(&serde_json::Value) -> bool) -> Result<(), String> {
+    let done = folder.join(done);
     if done.exists() {
         return Ok(());
     }
     let store = folder.join(STORE);
     let _guard = STORE_WRITE.lock().map_err(|error| error.to_string())?;
     if let Ok(text) = fs::read_to_string(&store) {
-        let backups: HashMap<String, PathBuf> = fs::read_dir(backup_dir)
-            .map_err(|error| error.to_string())?
-            .flatten()
-            .map(|entry| entry.path())
-            .filter_map(|path| Some((path.file_stem()?.to_str()?.to_ascii_lowercase(), path)))
-            .collect();
         let mut kept = String::with_capacity(text.len());
         let mut dropped = 0;
         for line in text.lines() {
-            let hash = serde_json::from_str::<serde_json::Value>(line).ok().and_then(|value| value["h"].as_str().map(str::to_string));
-            if hash.is_some_and(|hash| written_since_cell_groups(&backups, &hash)) {
+            if serde_json::from_str(line).is_ok_and(|value| outdated(&value)) {
                 dropped += 1;
                 continue;
             }
@@ -159,8 +186,13 @@ fn drop_cell_group_lines(folder: &Path, backup_dir: &Path) -> Result<(), String>
 pub async fn replay_troop_store(app: AppHandle) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let folder = crate::media_cache_dir(&app, CACHE)?;
-        if let Err(error) = crate::replay_backup_dir(&app).and_then(|backups| drop_cell_group_lines(&folder, &backups)) {
-            eprintln!("Could not drop troop lines of 1.5.1.2 replays: {error}");
+        for (done, since) in [(CELL_GROUPS_DONE, CELL_GROUPS_SINCE), (BALANCED_MOUNTAINS_DONE, BALANCED_MOUNTAINS_SINCE)] {
+            if let Err(error) = crate::replay_backup_dir(&app).and_then(|backups| drop_lines_since(&folder, &backups, done, since)) {
+                eprintln!("Could not drop outdated troop lines ({done}): {error}");
+            }
+        }
+        if let Err(error) = drop_empty_lines(&folder) {
+            eprintln!("Could not drop empty troop lines: {error}");
         }
         let store = folder.join(STORE);
         match fs::read_to_string(store) {
@@ -226,6 +258,20 @@ mod tests {
     }
 
     #[test]
+    fn empty_lines_are_dropped_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = folder.path().join(STORE);
+        append_to_store(&store, "kept", &[vec![4, 3], vec![]]).unwrap();
+        append_to_store(&store, "empty", &[vec![], vec![]]).unwrap();
+        drop_empty_lines(folder.path()).unwrap();
+        let kept = "{\"h\":\"kept\",\"s\":[[4,3],[]]}\n";
+        assert_eq!(fs::read_to_string(&store).unwrap(), kept);
+        append_to_store(&store, "empty", &[vec![], vec![]]).unwrap();
+        drop_empty_lines(folder.path()).unwrap();
+        assert_eq!(fs::read_to_string(&store).unwrap(), format!("{kept}{{\"h\":\"empty\",\"s\":[[],[]]}}\n"));
+    }
+
+    #[test]
     fn only_lines_of_replays_written_since_1_5_1_2_are_dropped_once() {
         let folder = tempfile::tempdir().unwrap();
         let backups = tempfile::tempdir().unwrap();
@@ -241,12 +287,12 @@ mod tests {
         for hash in ["old", "new", "missing"] {
             append_to_store(&store, hash, &[vec![1]]).unwrap();
         }
-        drop_cell_group_lines(folder.path(), backups.path()).unwrap();
+        drop_lines_since(folder.path(), backups.path(), CELL_GROUPS_DONE, CELL_GROUPS_SINCE).unwrap();
         let kept = "{\"h\":\"old\",\"s\":[[1]]}\n{\"h\":\"missing\",\"s\":[[1]]}\n";
         assert_eq!(fs::read_to_string(&store).unwrap(), kept);
         // Lines made again afterwards stay.
         append_to_store(&store, "new", &[vec![2]]).unwrap();
-        drop_cell_group_lines(folder.path(), backups.path()).unwrap();
+        drop_lines_since(folder.path(), backups.path(), CELL_GROUPS_DONE, CELL_GROUPS_SINCE).unwrap();
         assert!(fs::read_to_string(&store).unwrap().ends_with("{\"h\":\"new\",\"s\":[[2]]}\n"));
     }
 }

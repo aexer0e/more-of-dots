@@ -199,6 +199,9 @@ struct ReplayIndexEntry {
     size: u64,
     hash: String,
     parsed: Option<ParsedReplay>,
+    /// Whether `parsed` was read by a version that knows the match_over event
+    /// replays end with since 1.5.3. Entries without a result are read again once.
+    reads_match_over: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -593,6 +596,9 @@ fn parsed_replay_from_index(
     }
 
     let mut parsed = entry.parsed.clone()?;
+    if !entry.reads_match_over && parsed.result.is_none() && parsed.summary.version.as_deref().is_some_and(replay_sim::replay::records_events) {
+        return None;
+    }
     parsed.summary.file_name = candidate.file_name.clone();
     parsed.summary.modified = candidate.modified;
     parsed.summary.thumbnail_data_url = None;
@@ -635,6 +641,7 @@ fn parse_replay_candidate(
         size: candidate.size,
         hash,
         parsed: Some(parsed.clone()),
+        reads_match_over: true,
     };
     Ok((parsed, entry))
 }
@@ -1030,6 +1037,15 @@ fn parse_replay(path: &Path) -> Result<ParsedReplay, String> {
             (raw, end_frame)
         }
     };
+    let (mut end_frame, mut result) = (end_frame, raw.get("result").cloned());
+    // Since 1.5.3 the end and result are the match's last event, among the frames skipped above.
+    if raw.get("end").is_none() && result.is_none() {
+        let full: Value = serde_json::from_slice(&json_bytes).map_err(|error| error.to_string())?;
+        if let Some((frame, outcome)) = replay_sim::replay::match_over(&full) {
+            end_frame = f64::from(frame);
+            result = Some(outcome).filter(|outcome| !outcome.is_null());
+        }
+    }
     let file_name = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -1060,7 +1076,6 @@ fn parse_replay(path: &Path) -> Result<ParsedReplay, String> {
         let nation_cell = png.filter(|_| nations).and_then(|png| nations::nation_cell(&png, known));
         CustomMapDigest { hash: digest.hash, decoded: digest.decoded, nations, nation_cell }
     });
-    let result = raw.get("result").cloned();
 
     Ok(ParsedReplay {
         summary: ReplaySummary {
@@ -2593,9 +2608,39 @@ fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 
+/// The replay a command line asks to open: `--replay <path>`, or a file as the first
+/// argument. `args` leaves out the program itself; paths may be relative to `cwd`.
+fn requested_replay(args: &[String], cwd: &Path) -> Option<String> {
+    args.iter()
+        .position(|arg| arg == "--replay")
+        .and_then(|index| args.get(index + 1))
+        .or_else(|| args.first().filter(|path| cwd.join(path).is_file()))
+        .map(|path| cwd.join(path).to_string_lossy().into_owned())
+}
+
+#[cfg(not(test))]
+fn open_requested_replay(app: &AppHandle, args: &[String], cwd: &Path) {
+    let Some(path) = requested_replay(args, cwd) else { return };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = open_replay_window(app, String::new(), path).await {
+            eprintln!("{error}");
+        }
+    });
+}
+
 #[cfg(not(test))]
 pub fn run() {
     tauri::Builder::default()
+        // First, so that starting the app again hands over to the open window and quits.
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+            open_requested_replay(app, args.get(1..).unwrap_or_default(), Path::new(&cwd));
+        }))
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -2606,7 +2651,19 @@ pub fn run() {
         .manage(UnsavedMap::default())
         .setup(|app| {
             let local = app.path().app_cache_dir()?;
-            let storage = storage::AppStorage::new(local)?;
+            let storage = match storage::AppStorage::new(local) {
+                Ok(storage) => storage,
+                // Such as an earlier version, which does not hand over, still running.
+                Err(error) => {
+                    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.hide();
+                    }
+                    let handle = app.handle().clone();
+                    app.dialog().message(error).title("More of Dots").kind(MessageDialogKind::Error).show(move |_| handle.exit(1));
+                    return Ok(());
+                }
+            };
             let data = app_runtime_dir(app.handle())?;
             std::thread::spawn(move || storage::remove_probes(&data));
             std::thread::spawn(move || loop {
@@ -2630,20 +2687,7 @@ pub fn run() {
                 });
             }
             let args: Vec<String> = env::args().skip(1).collect();
-            let requested = args
-                .iter()
-                .position(|arg| arg == "--replay")
-                .and_then(|index| args.get(index + 1))
-                .or_else(|| args.first().filter(|path| Path::new(path).is_file()));
-            if let Some(path) = requested {
-                let path = path.clone();
-                let handle = app.handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    if let Err(error) = open_replay_window(handle, String::new(), path).await {
-                        eprintln!("{error}");
-                    }
-                });
-            }
+            open_requested_replay(app.handle(), &args, &env::current_dir().unwrap_or_default());
             if let Some(window) = app.get_webview_window(REPLAY_PLAYER_LABEL) {
                 let player_window = window.clone();
                 window.on_window_event(move |event| {
@@ -2704,6 +2748,18 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_line_names_the_replay_to_open() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("match.rep"), "{}").unwrap();
+        let requested = |args: &[&str]| requested_replay(&args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>(), folder.path());
+        let path = folder.path().join("match.rep").to_string_lossy().into_owned();
+        assert_eq!(requested(&["match.rep"]), Some(path.clone()));
+        assert_eq!(requested(&["--replay", &path]), Some(path));
+        assert_eq!(requested(&["missing.rep"]), None);
+        assert_eq!(requested(&[]), None);
+    }
 
     #[test]
     fn draw_result_suppresses_all_winner_detection() {
@@ -2889,6 +2945,11 @@ mod tests {
 
         fs::write(&path, br#"{"end": 90, "5000": []}"#).unwrap();
         assert_eq!(parse_replay(&path).unwrap().summary.duration_seconds, 3);
+
+        // Since 1.5.3 the end and result are the match's last event.
+        fs::write(&path, br#"{"version": "1.5.3", "map": "36", "180": {"type": "update", "content": {"orders": [{"index": 1, "path": []}]}}, "2732": {"type": "match_over", "content": {"result": 1}}}"#).unwrap();
+        let events = parse_replay(&path).unwrap();
+        assert_eq!((events.summary.duration_seconds, events.result), (91, Some(json!(1))));
 
         // Indexing must not reject numbered maps before the engine resolves them.
         fs::write(&path, br#"{"map": "13", "mode": "2v2"}"#).unwrap();
@@ -3173,6 +3234,7 @@ mod tests {
             size: 456,
             hash: "abc".to_string(),
             parsed: Some(parsed),
+            reads_match_over: true,
         };
 
         assert!(replay_index_entry_matches(&entry, &candidate));

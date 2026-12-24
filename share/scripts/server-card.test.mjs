@@ -35,6 +35,7 @@ test("an older app can share a fallback, but only the server can refresh the cac
   const lines = "[[1,2],[3,4]]";
   assert.equal((await put("card", jpeg(0), "invalid")).status, 401);
   assert.equal((await put("card", jpeg(0))).status, 204);
+  assert.equal((await put("troops", "[[],[]]")).status, 400);
   assert.equal((await put("troops", lines)).status, 204);
   const info = await (await request(path + ".json")).json();
   assert.deepEqual(info.troops, JSON.parse(lines));

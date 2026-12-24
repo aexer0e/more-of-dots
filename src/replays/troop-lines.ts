@@ -11,6 +11,12 @@ export function needsSupplyRefresh(record: { version?: string; added?: number; c
   return record.version === "1.5.1" && (record.added ?? 0) >= 1797247561000 && !record.cellGroupsChecked;
 }
 
+// Lines the site kept before the engine matched the 1.5.1 rule for mountain
+// contacts that cancel out are made once more.
+export function needsMountainRefresh(record: { version?: string; mountainsChecked?: boolean }): boolean {
+  return /^1\.5\.[12]$/.test(record.version ?? "") && !record.mountainsChecked;
+}
+
 /** Reads the host's store: one `{"h":hash,"s":sides}` per line. A damaged line is skipped. */
 export function parseTroopStore(text: string): Map<string, TroopSides> {
   const lines = new Map<string, TroopSides>();

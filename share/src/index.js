@@ -153,6 +153,9 @@ async function addTroops(request, env, id) {
   } catch {
     troops = null;
   }
+  // Players from before War of Dots 1.5.3 send lines without points for its replays.
+  // Refused, they send them again once updated.
+  if (troops && troops !== "[]" && !/\d/.test(troops)) troops = null;
   if (!troops) return failure(request, 400, "Send each side's troops as lists of whole numbers.");
   // A crawler may have requested the image before the owner's chart arrived.
   const { meta } = await env.DB.prepare(

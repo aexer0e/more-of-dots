@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { needsSupplyRefresh, parseTroopStore, reduceTroops, troopCurves, troopLinesMarkup } from '../src/replays/troop-lines.ts';
+import { needsMountainRefresh, needsSupplyRefresh, parseTroopStore, reduceTroops, troopCurves, troopLinesMarkup } from '../src/replays/troop-lines.ts';
 
 test('only potentially stale 1.5.1 troop lines need a refresh, once', () => {
   const record = { version: '1.5.1', added: Date.parse('2026-12-14T11:26:01Z') };
@@ -52,4 +52,10 @@ test('replays without troops draw nothing', () => {
 test('draft lines connect actual samples and retain recoveries from zero', () => {
   const [line] = troopCurves([[10, 0, 5, 5, 10]], 100, 100, true);
   assert.equal(line, 'M0 3L25 97L50 50L75 50L100 3');
+});
+
+test('site lines of 1.5.1 and 1.5.2 replays are made once more for the mountain rule', () => {
+  assert.equal(needsMountainRefresh({ version: '1.5.2' }), true);
+  assert.equal(needsMountainRefresh({ version: '1.5.2', mountainsChecked: true }), false);
+  for (const version of ['1.4.1', '1.5.3', undefined]) assert.equal(needsMountainRefresh({ version }), false);
 });

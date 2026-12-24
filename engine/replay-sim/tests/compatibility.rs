@@ -1142,3 +1142,51 @@ fn skip_state_item(bytes: &[u8], mut at: usize) -> usize {
     at = if bytes[at] == 1 { at + 1 + 4 + u32_at(at + 1) } else { at + 1 };
     at + 1 + 4 + u32_at(at + 1)
 }
+
+/// 1.5.3 stores each frame as an event, with the end and result in the last one.
+#[test]
+fn event_frames_play_like_the_commands_of_earlier_versions() {
+    let base = |version: &str| {
+        let mut root = fixture();
+        root["version"] = json!(version);
+        root.as_object_mut().unwrap().remove("end");
+        root
+    };
+    let update = |content: Value| json!({"type": "update", "content": content});
+    let mut events = base("1.5.3");
+    events["5"] = update(json!({
+        "orders": [{"index": 0, "path": []}, {"index": 1, "path": [[1500, 450], [1400, 500]]}, {"index": 0, "path": [[100, 450], [300, 400]]}],
+        "production": [{"color": 1, "production_type": "tank"}, {"color": 0, "production_zone": [0]}]
+    }));
+    // Later than frame 5, though it sorts before it as text. The type stays "tank".
+    events["15"] = update(json!({"production": [{"color": 1, "production_rate": 1}], "ceasefire": [1], "messages": [{"from": 1, "to": -1, "id": 40, "fills": []}]}));
+    events["40"] = json!({"type": "match_over", "content": {"result": 1}});
+    let mut commands = base("1.5.2");
+    commands["5"] = json!({
+        "0": [[100, 450], [300, 400]], "1": [[1500, 450], [1400, 500]],
+        "production": {"color": 1, "production_rate": 0.7, "production_type": "tank"}, "production1": {"color": 0, "zone": [0]}
+    });
+    commands["15"] = json!({"production": {"color": 1, "production_rate": 1, "production_type": "tank"}});
+    commands["end"] = json!(40);
+    commands["result"] = json!(1);
+
+    let replay = read(&events);
+    assert_eq!((replay.end_tick, replay.result), (40, Some(1.0)));
+    assert_eq!((replay.order_count(), replay.production_count()), (2, 3));
+    assert!(replay.cell_groups() && !replay.legacy_production && !replay.approximate_rules());
+    let change = &replay.productions[&15][0];
+    assert_eq!((change.slot, change.kind, change.rate), (1, UnitType::Tank, 1.0));
+
+    let run = |root: &Value| {
+        let mut sim = Simulator::new(read(root));
+        let mut hashes = Vec::new();
+        sim.run(&RunOptions { max_frame: None, sample_every: 1, sample_from: 0, no_combat: false, render_state: false }, |sim, _| -> Result<(), String> { hashes.push(sim.state_hash()); Ok(()) }).unwrap();
+        hashes
+    };
+    assert_eq!(run(&events), run(&commands));
+
+    // A recording cut off before its match ended plays to its last event.
+    events.as_object_mut().unwrap().remove("40");
+    let cut = read(&events);
+    assert_eq!((cut.end_tick, cut.result), (15, None));
+}

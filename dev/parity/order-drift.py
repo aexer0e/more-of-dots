@@ -26,10 +26,18 @@ args = ap.parse_args()
 
 data = open(args.replay, "rb").read()
 root = json.loads(gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data)
-end = int(root.get("end", 0)) if args.frames is None else min(int(root.get("end", 0)), args.frames)
+over = [int(key) for key, entry in root.items() if key.isdigit() and isinstance(entry, dict) and entry.get("type") == "match_over"]
+end = int(root.get("end", max(over, default=0)))
+if args.frames is not None:
+    end = min(end, args.frames)
 orders = collections.defaultdict(list)
 for key, entry in root.items():
     if key.isdigit() and int(key) <= end:
+        if "content" in entry:  # since 1.5.3
+            for order in entry["content"].get("orders", ()):
+                if order["path"]:
+                    orders[int(key)].append((order["index"], order["path"][0]))
+            continue
         for unit, points in entry.items():
             if unit.isdigit() and points:
                 orders[int(key)].append((int(unit), points[0]))

@@ -4,8 +4,8 @@ use crate::deployments;
 use crate::geom::Vec2;
 use crate::surface::{MapFiles, MapSurface};
 use flate2::read::GzDecoder;
-use serde_json::Value;
-use std::collections::HashMap;
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::path::Path;
 
@@ -235,6 +235,11 @@ fn version_below(version: &str, limit: [i32; 4]) -> Option<bool> {
     parse_version(version).map(|v| v < limit)
 }
 
+/// Whether replays of this game version record each frame as an event (`event_content`).
+pub fn records_events(version: &str) -> bool {
+    version_below(version, [1, 5, 3, -1]) == Some(false)
+}
+
 impl Replay {
     pub fn conditional_retreat_rolls(&self) -> bool {
         version_below(&self.version, [1, 3, -1, -1]) == Some(true)
@@ -271,7 +276,7 @@ impl Replay {
     }
 
     pub fn approximate_rules(&self) -> bool {
-        !matches!(self.version.as_str(), "1.4.1" | "1.5.1" | "1.5.2")
+        !matches!(self.version.as_str(), "1.4.1" | "1.5.1" | "1.5.2" | "1.5.3")
             || self.legacy_production
             || !matches!(self.source_mode.as_str(), "classic" | "blitz" | "experiment" | "avalanche" | "1v1" | "2v2" | "v3" | "v4" | "ffa")
     }
@@ -361,7 +366,8 @@ impl Replay {
         // Files with new/unknown version strings still get a playback attempt. The
         // command schema determines production behavior, not an allowlist of versions.
         let (mut legacy_production, mut modern_production) = (false, false);
-        let object = root.as_object().unwrap();
+        let events = event_frames(root);
+        let object = events.as_ref().unwrap_or_else(|| root.as_object().unwrap());
         for (name, frame) in object {
             if parse_int(name).is_none() || !frame.is_object() {
                 continue;
@@ -451,14 +457,18 @@ impl Replay {
                 orders.entry(tick).or_default().push(Order { unit_id: id, points });
             }
         }
-        let end_tick = match root.get("end") {
-            Some(end) => int32(end)?,
-            None => orders.keys().chain(productions.keys()).copied().max().unwrap_or(0),
+        let finish = match_over(root);
+        let end_tick = match (root.get("end"), &finish) {
+            (Some(end), _) => int32(end)?,
+            (None, Some((frame, _))) => *frame,
+            // A recording that stops before its match ends still plays to its last event.
+            (None, None) if events.is_some() => frames_of(root).map(|(frame, _)| frame).max().unwrap_or(0),
+            (None, None) => orders.keys().chain(productions.keys()).copied().max().unwrap_or(0),
         };
         if end_tick < 0 {
             return Err("Replay end frame must be non-negative.".into());
         }
-        let result = match root.get("result") {
+        let result = match root.get("result").or(finish.as_ref().map(|(_, result)| result)) {
             Some(Value::Number(n)) => n.as_f64(),
             Some(Value::Bool(true)) => Some(1.0),
             Some(Value::Bool(false)) => Some(0.0),
@@ -585,6 +595,72 @@ fn read_player_names(root: &Value) -> Vec<String> {
     } else {
         names
     }
+}
+
+/// The replay's frame entries, by frame number, in the order they are stored.
+fn frames_of(root: &Value) -> impl Iterator<Item = (i32, &Value)> {
+    root.as_object().into_iter().flatten().filter_map(|(name, entry)| Some((parse_int(name).filter(|&frame| frame >= 0)?, entry)))
+}
+
+/// What a frame records since 1.5.3: `{"type": "update" | "match_over", "content": {...}}`.
+/// Earlier versions store the commands themselves, by unit number.
+fn event_content(entry: &Value) -> Option<&Map<String, Value>> {
+    text(entry, "type")?;
+    entry.get("content")?.as_object()
+}
+
+/// The frame a match ended on and its result, which replays record as an event since
+/// 1.5.3. Earlier versions have `end` and `result` fields instead.
+pub fn match_over(root: &Value) -> Option<(i32, Value)> {
+    frames_of(root)
+        .filter(|(_, entry)| text(entry, "type") == Some("match_over"))
+        .filter_map(|(frame, entry)| Some((frame, event_content(entry)?.get("result").cloned().unwrap_or(Value::Null))))
+        .max_by_key(|(frame, _)| *frame)
+}
+
+/// The commands of a replay written since 1.5.3, as earlier versions store them, or
+/// None for an earlier replay. A production command there names only what it changes;
+/// the side's other setting stays as it was.
+fn event_frames(root: &Value) -> Option<Map<String, Value>> {
+    let mut events: Vec<_> = frames_of(root).filter_map(|(frame, entry)| Some((frame, event_content(entry)?))).collect();
+    if events.is_empty() {
+        return None;
+    }
+    events.sort_by_key(|(frame, _)| *frame);
+    fn list<'a>(content: &'a Map<String, Value>, name: &str) -> &'a [Value] {
+        content.get(name).and_then(Value::as_array).map_or(&[], Vec::as_slice)
+    }
+    let mut settings: BTreeMap<i64, (Value, Value)> = BTreeMap::new();
+    let mut frames = Map::new();
+    for (frame, content) in events {
+        let mut commands = Map::new();
+        for order in list(content, "orders") {
+            // A unit ordered twice in a frame follows the later order.
+            if let (Some(unit), Some(path)) = (order.get("index").and_then(Value::as_i64), order.get("path")) {
+                commands.insert(unit.to_string(), path.clone());
+            }
+        }
+        for (i, command) in list(content, "production").iter().enumerate() {
+            let color = command.get("color").and_then(Value::as_i64).unwrap_or(0);
+            if let Some(zone) = command.get("production_zone") {
+                commands.insert(format!("production{i:04}zone"), json!({ "color": color, "zone": zone }));
+            }
+            let (rate, kind) = (command.get("production_rate"), command.get("production_type"));
+            if rate.is_none() && kind.is_none() {
+                continue;
+            }
+            let setting = settings.entry(color).or_insert_with(|| (json!(0.7), json!("infantry")));
+            if let Some(rate) = rate {
+                setting.0 = rate.clone();
+            }
+            if let Some(kind) = kind {
+                setting.1 = kind.clone();
+            }
+            commands.insert(format!("production{i:04}"), json!({ "color": color, "production_rate": setting.0, "production_type": setting.1 }));
+        }
+        frames.insert(frame.to_string(), Value::Object(commands));
+    }
+    Some(frames)
 }
 
 /// Reads a gzip or plain JSON file.

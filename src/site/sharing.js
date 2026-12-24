@@ -128,7 +128,7 @@ export function replayTroops(record) {
       if (!strength) return null;
       const troops = strength.map(side => reduceTroops(side));
       const current = await getReplay(record.id);
-      if (current) await saveReplay({ ...current, troops, cellGroupsChecked: true });
+      if (current) await saveReplay({ ...current, troops, cellGroupsChecked: true, mountainsChecked: true });
       return troops;
     }).catch(() => null);
     troopRequests.set(record.id, request);

@@ -15,7 +15,7 @@ ap.add_argument('replay')
 ap.add_argument('--frames', type=int)
 args = ap.parse_args()
 rep = oracle.load(args.replay)
-end = int(rep.get('end', 0))
+frames, end = oracle.events(rep)
 last = end if args.frames is None else min(end, args.frames)
 world = oracle.build(args.replay)
 proc = subprocess.Popen([oracle.ENGINE, args.replay, '--game-dir', oracle.GAME, '--max-frame', str(last), '-o', '-'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -26,7 +26,7 @@ regions_seen = None
 checked = mismatched = region_diff = 0
 first = None
 for frame in range(last + 1):
-    data = rep.get(str(frame))
+    data = frames.get(frame)
     if data:
         world.unpack_data(data)
     e = next(states)

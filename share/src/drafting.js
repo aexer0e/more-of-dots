@@ -1,4 +1,5 @@
 import { details, isReplay, replayText, fromBase64 } from "./replay.js";
+import { replayEnd } from "../../src/shared/replay-events.js";
 
 import { allowsDraw, DRAW, maxReplayBytes, replayNames, validTeamTroops, cardSamples, historySamples } from "../../src/shared/draft-replay.js";
 
@@ -15,7 +16,7 @@ async function validReplay(file, roster) {
     if (!names[player.side]) return false;
     player.name = names[player.side];
   }
-  if (!(Number(JSON.parse(text).end) > 0)) return false;
+  if (!(Number(replayEnd(JSON.parse(text)).end) > 0)) return false;
   let map;
   if (surface) {
     const hash = await crypto.subtle.digest("SHA-256", fromBase64(surface));

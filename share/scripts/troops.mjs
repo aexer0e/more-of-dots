@@ -1,4 +1,5 @@
-// Fills in the troop lines of shared replays that have none, so visitors never
+// Fills in the troop lines of shared replays that have none, or lines without a point
+// (as players from before War of Dots 1.5.3 sent for its replays), so visitors never
 // simulate a replay for its card. Each replay is simulated with the engine's own
 // command line, as the site build does for tournament replays. A replay that cannot be
 // simulated is kept with no lines ([]), so it is not tried again.
@@ -25,7 +26,7 @@ const wrangler = (...args) =>
   execFileSync(process.execPath, [path.join(share, "node_modules/wrangler/bin/wrangler.js"), "d1", "execute", "wod-replays", target, ...args],
     { cwd: share, encoding: "utf8", maxBuffer: 64 << 20 });
 
-const [{ results }] = JSON.parse(wrangler("--json", "--command", "SELECT id FROM replays WHERE troops IS NULL"));
+const [{ results }] = JSON.parse(wrangler("--json", "--command", "SELECT id FROM replays WHERE troops IS NULL OR (troops <> '[]' AND troops NOT GLOB '*[0-9]*')"));
 console.log(`${results.length} replays without lines.`);
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), "troops-"));
 let statements = [];
@@ -62,12 +63,13 @@ for (const { id } of results) {
   try {
     const output = execFileSync(simulator, [file, "--format", "troops", "-o", "-", ...gameDir], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     troops = troopsOf(JSON.parse(output).strength.map((side) => reduceTroops(side))) ?? "[]";
+    if (!/\d/.test(troops)) troops = "[]";
     drawn += troops !== "[]";
   } catch (error) {
     console.log(`${id}: ${String(error.stderr || error.message).trim().split("\n")[0]}`);
   }
   fs.rmSync(file);
-  statements.push(`UPDATE replays SET troops = '${troops}' WHERE id = '${id}';`);
+  statements.push(`UPDATE replays SET troops = '${troops}', card_version = 0, render_after = 0 WHERE id = '${id}';`);
   if (statements.length === 50) write();
 }
 write();

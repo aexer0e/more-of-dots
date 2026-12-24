@@ -5,6 +5,7 @@ import test from "node:test";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { mapReplay } from "../src/play/catalog.js";
 import { matchReplay, replayRoot } from "../src/play/replay-file.js";
+import { needsEventRefresh, recordsEvents, replayEnd, replayFrames } from "../src/shared/replay-events.js";
 import { CITY, UNIT, UNIT_GAP, applyPlacements, canPlace, clump, placedRoot, regionAt, settle, setupLayout, setupState, standing } from "../src/play/setup.js";
 
 // A 200x100 map in 10-pixel cells: side 0 holds x < 100, side 1 the rest.
@@ -42,6 +43,36 @@ test("setup and continued games keep the supply rules of the original recording"
   const fresh = await replayRoot(mapReplay({ sides: 2, layout: root().map }));
   assert.equal(fresh.version, "1.5.1");
   assert.ok(fresh.recorded > 0);
+});
+
+test("a match continued from a 1.5.3 replay is saved as events", async () => {
+  const update = (content) => ({ type: "update", content });
+  const kept = update({ orders: [{ index: 0, path: [] }] });
+  const replay = gzipSync(JSON.stringify({ ...root(), version: "1.5.3", 5: kept, 20: update({}), 90: { type: "match_over", content: { result: 0 } } }));
+  const log = [
+    { tick: 20, commands: [{ side: 1, orders: [[3, [[170, 50], [150, 60]]]], production: [{ zone: [1] }, { production_rate: 1, production_type: "tank" }] }] },
+    { tick: 21, commands: [{ side: 0, message: "hi" }] },
+  ];
+  const saved = JSON.parse(gunzipSync(await matchReplay({ replay, startFrame: 10, log, end: 30, result: 1 })));
+  assert.deepEqual(Object.keys(saved).filter((key) => /^\d+$/.test(key)), ["5", "20", "30"]);
+  assert.deepEqual(saved[5], kept);
+  assert.deepEqual(saved[20], update({
+    orders: [{ index: 3, path: [[170, 50], [150, 60]] }],
+    production: [{ color: 1, production_zone: [1] }, { color: 1, production_rate: 1, production_type: "tank" }],
+  }));
+  assert.deepEqual(replayEnd(saved), { end: 30, result: 1 });
+  assert.equal("end" in saved, false);
+});
+
+test("replay lengths come from either format", () => {
+  assert.deepEqual(replayEnd({ end: 60, result: 0 }), { end: 60, result: 0 });
+  assert.equal(replayFrames({ end: 60, 90: {} }), 60);
+  assert.equal(replayFrames({ 40: { type: "update", content: {} }, 90: { type: "match_over", content: { result: 1 } } }), 90);
+  assert.equal(replayFrames({ 40: { type: "update", content: {} } }), 40);
+  assert.equal(replayFrames({ 40: { 1: [] } }), 0);
+  assert.deepEqual(["1.5.2", "1.5.3", "1.5.3.1", "1.6", "2.0", "unknown", null].map(recordsEvents), [false, true, true, true, true, false, false]);
+  assert.equal(needsEventRefresh({ version: "1.5.3" }), true);
+  assert.equal(needsEventRefresh({ version: "1.5.3", eventsChecked: true }), false);
 });
 
 test("the layout lists units in the engine's order and cities with their side", () => {

@@ -144,6 +144,14 @@ test("overall win rate outranks win totals and excludes unknown results", () => 
   assert.deepEqual(people.map(p => p.name), ["B", "A", "D", "C"]);
 });
 
+test("the minimum number of games hides players but not map statistics", () => {
+  const game = names => ({ map:"a", winner:0, players:names.map(name => ({ name, side:0, team:0 })) });
+  const games = [game(["A","B"]), game(["A","B"]), game(["A"])];
+  const shown = least => standings(games, "games", false, least).people.map(p => p.name);
+  assert.deepEqual([0,2,3,4].map(shown), [["A","B"],["A","B"],["A"],[]]);
+  assert.deepEqual(standings(games, "games", false, 4).maps, standings(games).maps);
+});
+
 test("all player sorts use overall totals and keep the captain record with each name", () => {
   const games = [];
   for (const [name, count, wins] of [["Ada", 10, 3], ["Zed", 7, 4], ["Kit", 2, 2]]) {

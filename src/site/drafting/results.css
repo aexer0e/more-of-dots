@@ -111,6 +111,12 @@
 .rs-record #rs-save-status { margin:0; color:var(--muted); font-size:var(--fs-sm); }
 .rs-record #rs-save-status:empty { display:none; }
 
+.rs-least { display:flex; align-items:center; gap:10px; color:var(--muted); font-size:var(--fs-sm); }
+.rs-least .length-slider { width:140px; }
+.rs-least .length-fill { left:0; }
+.rs-least .length-slider input { pointer-events:auto; cursor:pointer; }
+.rs-least output { min-width:1ch; color:var(--text); font-variant-numeric:tabular-nums; }
+.rs-ranking .rs-none { color:var(--muted); font-weight:inherit; }
 .rs-ranking { padding:0; overflow:hidden; container-type:inline-size; }
 .rs-ranking table { font-variant-numeric:tabular-nums; table-layout:fixed; }
 .rs-ranking th { padding:0; background:var(--surface-2); width:21%; }

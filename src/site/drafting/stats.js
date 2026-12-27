@@ -16,7 +16,8 @@ export function draftMode(players) {
   return sizes.join("v");
 }
 
-export function standings(games, column = "rate", ascending = false) {
+// Players with fewer than `least` games are left out. Map statistics count every game.
+export function standings(games, column = "rate", ascending = false, least = 0) {
   const people = new Map(), maps = new Map();
   for (const game of games) {
     if (game.winner === DRAW) continue;
@@ -47,7 +48,7 @@ export function standings(games, column = "rate", ascending = false) {
   const decided = p => p.games - (p.unknown ?? 0);
   const order = ascending ? 1 : -1;
   const compareName = (a,b) => a.name.localeCompare(b.name, "en", { sensitivity:"base" });
-  const sorted = [...people.values()].sort((a,b) => {
+  const sorted = [...people.values()].filter(p => p.games >= least).sort((a,b) => {
     if (column === "name") return order * compareName(a,b);
     if (column === "rate") {
       // Compare unrounded fractions. Unrated players stay last in either direction.

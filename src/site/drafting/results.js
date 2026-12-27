@@ -25,8 +25,12 @@ const dot = side => `<i style="background:${SIDE_HEX[side]}" title="${SIDE_LABEL
 
 const columns = { name:"Player", games:"Games", wins:"Wins", rate:"Win %" };
 const pageSize = 20;
+const mostLeast = 9;
 const lastPage = total => Math.max(0, Math.ceil(total / pageSize) - 1);
-function playerRows(people, page) {
+// The handle's centre stays half its width inside either end of the track.
+const leastFill = least => `calc(var(--thumb) / 2 + (100% - var(--thumb)) * ${least / mostLeast})`;
+function playerRows(people, page, least) {
+  if (!people.length) return `<tr><td colspan="4" class="rs-none">No players with ${least} or more games.</td></tr>`;
   const start = page * pageSize;
   return people.slice(start, start + pageSize).map((p, i) => {
     const metric = (overall, captain) => `<td>${overall}${p.led ? ` <small>(${captain})</small>` : ""}</td>`;
@@ -37,9 +41,9 @@ function playerRows(people, page) {
   }).join("");
 }
 
-function statistics(games, column, ascending, page) {
-  const { people, maps } = standings(games, column, ascending);
-  if (!people.length) return "<section><h2>Leaderboard</h2><p>Save a game to see player and map stats.</p></section>";
+function statistics(games, column, ascending, page, least) {
+  const { people, maps } = standings(games, column, ascending, least);
+  if (!maps.size) return "<section><h2>Leaderboard</h2><p>Save a game to see player and map stats.</p></section>";
   const headers = Object.entries(columns).map(([key, label]) => `
     <th scope="col"${key === column ? ` aria-sort="${ascending ? "ascending" : "descending"}"` : ""}>
       <button type="button" data-result="sort-${key}">${label}<svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14">
@@ -47,8 +51,12 @@ function statistics(games, column, ascending, page) {
       </svg></button>
     </th>`).join("");
   const ranking = `<div class="rs-scroll"><table aria-label="Leaderboard"><thead><tr>${headers}</tr></thead>
-    <tbody>${playerRows(people, page)}</tbody></table></div>`;
-  return `<section class="stack rs-overall"><div class="section-head"><h2>Leaderboard</h2></div>
+    <tbody>${playerRows(people, page, least)}</tbody></table></div>`;
+  return `<section class="stack rs-overall"><div class="section-head"><h2>Leaderboard</h2><span class="spacer"></span>
+      <label class="rs-least">Minimum games
+        <span class="length-slider"><span class="length-track"></span><span class="length-fill" style="width:${leastFill(least)}"></span>
+          <input type="range" name="least" min="0" max="${mostLeast}" step="1" value="${least}"></span>
+        <output>${least}</output></label></div>
     <div class="rs-board"><div class="rs rs-ranking">${ranking}</div>
       ${pager({page},people.length,pageSize,"Leaderboard pages")}
     </div>
@@ -114,7 +122,7 @@ async function reviewReplay(parent, entry, draft, replay) {
 }
 
 export function journal(render) {
-  let page = 0, column = "rate", ascending = false, retryAt = 0;
+  let page = 0, column = "rate", ascending = false, least = 4, retryAt = 0;
   let games = [], dialog, message = "", ticket = 0;
   async function refresh() {
     const request = ++ticket;
@@ -122,9 +130,24 @@ export function journal(render) {
       const list = await pastGames();
       if (request !== ticket) return;
       games = list;
-      page = Math.min(page, lastPage(standings(games, column, ascending).people.length));
+      page = Math.min(page, lastPage(standings(games, column, ascending, least).people.length));
     } catch { message = "Match history unavailable."; }
     render(games);
+  }
+  function fillBoard(board) {
+    const { people } = standings(games, column, ascending, least);
+    board.querySelector("tbody").innerHTML = playerRows(people, page, least);
+    board.querySelector(".pager")?.remove();
+    board.insertAdjacentHTML("beforeend", pager({page}, people.length, pageSize, "Leaderboard pages"));
+  }
+  function input({target}) {
+    if (target.name !== "least") return;
+    least = Number(target.value);
+    page = 0;
+    const label = target.closest(".rs-least");
+    label.querySelector("output").value = least;
+    label.querySelector(".length-fill").style.width = leastFill(least);
+    fillBoard(label.closest("section").querySelector(".rs-board"));
   }
   function click(button, entry, draft, sides) {
     const action = button.dataset.result;
@@ -140,10 +163,7 @@ export function journal(render) {
       } else {
         page = Number(button.dataset.page);
       }
-      const { people } = standings(games, column, ascending);
-      board.querySelector("tbody").innerHTML = playerRows(people, page);
-      const nav = board.querySelector(".pager");
-      if (nav) nav.outerHTML = pager({page}, people.length, pageSize, "Leaderboard pages");
+      fillBoard(board);
       if (button.hasAttribute("data-page")) {
         board.querySelector("th button").focus({preventScroll:true});
         board.closest("section").querySelector("h2").scrollIntoView({block:"start"});
@@ -371,5 +391,5 @@ export function journal(render) {
     const title = dialog?.querySelector(".rs-map-title");
     if (title) title.textContent = mapCodeLabel(dialog.dataset.map,title.textContent);
   }
-  return { refreshLabels, refresh, click, dispose:releaseMaps, close:()=>dialog?.close(), stats:()=>`<div role="status">${esc(message)}</div>`+statistics(games, column, ascending, page) };
+  return { refreshLabels, refresh, click, input, dispose:releaseMaps, close:()=>dialog?.close(), stats:()=>`<div role="status">${esc(message)}</div>`+statistics(games, column, ascending, page, least) };
 }

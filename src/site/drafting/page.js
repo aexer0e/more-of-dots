@@ -45,6 +45,7 @@ export function mount(target, showReplays) {
     const current = state;
     state.stats = document.getElementById("draft-stats");
     state.stats.addEventListener("click",onClick);
+    state.stats.addEventListener("input",onStatsInput);
     state.results = journal(games => {
       if (state !== current) return;
       state.stats.innerHTML = state.results.stats();
@@ -74,6 +75,7 @@ export function unmount() {
   state?.results?.close();
   state?.results?.dispose();
   state?.stats?.removeEventListener("click",onClick);
+  state?.stats?.removeEventListener("input",onStatsInput);
   if (state?.results) removeEventListener("focus", state.results.refresh);
   removeEventListener("resize", draw);
   removeEventListener("keydown", onEscape);
@@ -483,6 +485,9 @@ function onLeave(event) {
   }
 }
 
+function onStatsInput(event) {
+  state.results.input(event);
+}
 function onClick(event) {
   const target = event.target;
   const result = target.closest("[data-result], .rs-board [data-page]");

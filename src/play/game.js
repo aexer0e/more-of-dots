@@ -8,7 +8,7 @@ import { decodeChunk } from "../player/frames.js";
 import { moveCities, prepareMap } from "../player/map.js";
 import { frontLines } from "../player/frontline.js";
 import { Renderer } from "../player/local-renderer.js";
-import { iconFor, drawBars, barRects, drawStats } from "../player/overlays.js";
+import { iconFor, drawBars, barRects, drawStats, flagPosition, flagSize } from "../player/overlays.js";
 import {
   PICK_RADIUS,
   WAYPOINT_SPACING,
@@ -1689,7 +1689,7 @@ export class Game {
       }
       if (options.flags)
         for (const city of state.core.cities || [])
-          if (onScreen(city.position)) r.image(`${colors[city.color]}_flag`, [city.position[0] + 9, city.position[1] - 13], [21, 27]);
+          if (onScreen(city.position)) r.image(`${colors[city.color]}_flag`, flagPosition(city.position), flagSize);
     }
     const productionOn = this.production && this.side !== null && !this.ended;
     // On a big map the icons and routes follow a new frame one repaint later, so that

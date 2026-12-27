@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { decodePng } from './recolor-sides.mjs';
 import { Renderer } from '../src/player/local-renderer.js';
 import { zoomView } from '../src/player/view.js';
+import { captureCentre, flagPosition, flagSize } from '../src/player/overlays.js';
 import { frontLines } from '../src/player/frontline.js';
 import { SIDE_NAMES, SIDE_RGB } from '../src/shared/sides.js';
 import { tankNames } from '../src/site/drafting/tanks.js';
@@ -19,6 +20,19 @@ test('Draft keeps only borders shared by opposing teams and preserves the unfilt
   assert.deepEqual(borders([null, null, null, null]), []);
   assert.deepEqual(borders([0, 0, 0, 0]), []);
   assert.deepEqual(borders(null), [10, 20, 30]);
+});
+
+test('a city flag stands with the bottom of its pole on the capture centre', () => {
+  // The centre of the 10-pixel cell that holds the city, wherever the city is in it.
+  assert.deepEqual([[920, 250], [929, 259], [469, 803]].map(captureCentre), [[925, 255], [925, 255], [465, 805]]);
+  for (const side of SIDE_NAMES) {
+    const { width, height, pixels } = decodePng(readFileSync(new URL(`../public/player-assets/${side}_flag.png`, import.meta.url)));
+    const pole = [...Array(width).keys()].filter(x => pixels[((height - 1) * width + x) * 4 + 3] > 127);
+    const [x, y] = flagPosition([469, 803]);
+    const middle = (pole[0] + pole.at(-1) + 1) / 2;
+    assert.ok(Math.abs(x + (middle / width - 0.5) * flagSize[0] - 465) < 0.01, side);
+    assert.equal(y + flagSize[1] / 2, 805);
+  }
 });
 
 test('team playback separates allied boundaries without moving the solid enemy front', () => {

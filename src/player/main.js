@@ -797,8 +797,9 @@ else {
   addEventListener("dragleave", (event) => carriesFile(event) && dropFrame(dragDepth - 1));
   addEventListener("dragover", (event) => event.preventDefault());
   addEventListener("drop", async (event) => {
-    event.preventDefault();
+    // Left alone while another page of the site shows: that page takes the files.
     if (!embedding.active()) return;
+    event.preventDefault();
     dropFrame(0);
     const files = [...(event.dataTransfer?.files ?? [])];
     if (embedding.files) embedding.files(files);

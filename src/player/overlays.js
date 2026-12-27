@@ -80,6 +80,23 @@ export function barRects(dot, options, rect) {
     );
   }
 }
+// Territory is held in cells of this many map pixels.
+const CELL = 10;
+/** Where a city is taken from: the centre of the territory cell that holds the
+ * city's position, whose owner owns the city (engine/replay-sim/src/territory.rs). */
+export function captureCentre([x, y]) {
+  return [x, y].map((value) => Math.trunc(value / CELL) * CELL + CELL / 2);
+}
+export const flagSize = [21, 27];
+// The pole is the left 12 of the flag image's 103 pixels.
+const poleCentre = (6 / 103) * flagSize[0];
+/** The middle of a city's flag, placed so that the bottom of its pole stands on
+ * the city's capture centre. Kept in step with flag_position in
+ * engine/replay-sim/src/frame_draws.rs, which draws videos. */
+export function flagPosition(city) {
+  const [x, y] = captureCentre(city);
+  return [x + flagSize[0] / 2 - poleCentre, y - flagSize[1] / 2];
+}
 export function drawProduction(renderer, state) {
   const economy = state.core.economy?.fields || {},
     cities = state.core.city_positions || [];

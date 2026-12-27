@@ -11,6 +11,8 @@ import {
   drawProduction,
   drawStats,
   drawTerritoryLabels,
+  flagPosition,
+  flagSize,
 } from "./overlays.js";
 import { replayArt, unitSize, unitSprite } from "../shared/unit-art.js";
 import { SIDE_NAMES } from "../shared/sides.js";
@@ -374,8 +376,8 @@ export async function paint(index) {
     for (const city of state.core.cities || [])
       renderer.image(
         `${colors[city.color]}_flag`,
-        [city.position[0] + 9, city.position[1] - 13],
-        [21, 27],
+        flagPosition(city.position),
+        flagSize,
       );
   if (player.options.icons)
     for (const dot of state.dots) {

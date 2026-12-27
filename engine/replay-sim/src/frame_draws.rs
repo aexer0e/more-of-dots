@@ -124,6 +124,15 @@ fn simple_image(draws: &mut Vec<Draw>, name: &str, position: [f64; 2], size: [f6
     image(draws, name, position, size, 1.0, [1.0, 0.0], false, false);
 }
 
+const FLAG_SIZE: [f64; 2] = [21.0, 27.0];
+/// The middle of a city's flag, placed so that the bottom of its pole stands on the
+/// centre of the territory cell that decides the city's owner (flagPosition in
+/// overlays.js). The pole is the left 12 of the flag image's 103 pixels.
+fn flag_position(city: [f64; 2]) -> [f64; 2] {
+    let [x, y] = city.map(|value| (value / 10.0).trunc() * 10.0 + 5.0);
+    [x + FLAG_SIZE[0] / 2.0 - 6.0 / 103.0 * FLAG_SIZE[0], y - FLAG_SIZE[1] / 2.0]
+}
+
 fn polygon(draws: &mut Vec<Draw>, points: Vec<[f64; 2]>, color: [f64; 4]) {
     draws.push(Draw::Polygon { points, color });
 }
@@ -423,7 +432,7 @@ impl FrameDraws {
         }
         if self.layers.contains("flags") {
             for (city, &color) in cities.iter().zip(&sim.territory.city_colors) {
-                simple_image(&mut draws, &format!("{}_flag", sprite_color(color)), [city.x + 9.0, city.y - 13.0], [21.0, 27.0]);
+                simple_image(&mut draws, &format!("{}_flag", sprite_color(color)), flag_position([city.x, city.y]), FLAG_SIZE);
             }
         }
         if self.layers.contains("icons") {
@@ -589,6 +598,20 @@ fn production(draws: &mut Vec<Draw>, sim: &Simulator) {
                     line(draws, vec![cities[indices[i]], cities[indices[j]]], gray, 10.0, 2);
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_flag_pole_stands_on_the_capture_centre() {
+        for (city, centre) in [([920.0, 250.0], [925.0, 255.0]), ([929.0, 259.0], [925.0, 255.0]), ([469.0, 803.0], [465.0, 805.0])] {
+            let [x, y] = flag_position(city);
+            let pole = x - FLAG_SIZE[0] / 2.0 + 6.0 / 103.0 * FLAG_SIZE[0];
+            assert!((pole - centre[0]).abs() < 1e-9 && y + FLAG_SIZE[1] / 2.0 == centre[1]);
         }
     }
 }

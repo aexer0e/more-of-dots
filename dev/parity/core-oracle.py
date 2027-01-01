@@ -98,15 +98,15 @@ def build(path):
     units = [(d['color'], UNIT_NAMES.index(d['type']), float(d['position'][0]), float(d['position'][1]), float(d['max_health'])) for d in dots]
     cities = [tuple(map(float, c)) for c in static['static_core']['city_positions']]
     zone = econ['industrial_zone']
-    city_color = [0] * len(cities)
-    for side, members in enumerate(zone):
-        for c in members:
-            city_color[c] = side
+    city_color = [c['color'] for c in core_state['cities']]  # -1: no side's
     capitals = [int(cap['index']) if 'index' in cap else cities.index(tuple(map(float, cap['position']))) for cap in core_state['capitals']]
     money = [int(m) for m in econ.get('zrtyz', [0] * ncolors)]
+    # King of the Mountain (1.5.4): the side that holds the hill long enough wins.
+    hill = core_state.get('hill')
+    goals = {'objectives': hill['cities'], 'score_target': hill['target'], 'city_victory': False} if hill else {}
     world = core.SimWorld(units, ncolors, float(w), float(h), bytes(out), tw, th, UNIT_NAMES,
                           SPEED, SHIP_SPEED, DAMAGE, SHIP_LAND, SHIP_SEA, MAX_HEALTH, [1.0, 1.0, 1.0] if static['replay']['mode'] == 'experiment' else HEAL, PRICE, MATCHUP,
-                          cities, city_color, capitals, money, zone)
+                          cities, city_color, capitals, money, zone, **goals)
     return world
 
 

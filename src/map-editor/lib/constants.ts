@@ -23,7 +23,7 @@ export const DEFAULT_TERRAIN_HEX = '#A1C246';
 // Player slots map directly to colors in the game's fixed order (src/shared/sides.js).
 // Slot 0 = Player 1, slot 1 = Player 2, and so on: 2 teams are blue and red, 3 add
 // purple, and free-for-all maps go up to 10 teams.
-export const TEAM_COLORS = ['blue', 'red', 'purple', 'orange', 'green', 'cyan', 'pink', 'yellow', 'brown', 'grey'] as const;
+export const TEAM_COLORS = ['blue', 'red', 'purple', 'orange', 'green', 'cyan', 'pink', 'yellow', 'brown', 'magenta'] as const;
 
 export type TeamColor = (typeof TEAM_COLORS)[number];
 

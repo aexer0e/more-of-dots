@@ -97,7 +97,8 @@ function topLevel(text) {
 }
 
 // The game's mode names, as the match formats the site and More of Dots filter by.
-// src/replays/filters.ts has the same rules; free-for-alls are "3P" to "10P".
+// src/replays/filters.ts has the same rules; free-for-alls are "3P" to "10P" and King of
+// the Hill, which the game saves as "king_of_the_mountain", "KOTH 2P" to "KOTH 10P".
 const MODES = { "1v1": "1v1", "2v2": "2v2", blitz: "Blitz", experiment: "Experiment", avalanche: "Avalanche" };
 
 /// The match format: the replay's own mode, or, for free-for-all lobbies and older
@@ -105,6 +106,7 @@ const MODES = { "1v1": "1v1", "2v2": "2v2", blitz: "Blitz", experiment: "Experim
 /// colours can be saved as "1v1" or "2v2", so those modes count only with two sides.
 /// A free-for-all is named by its number of sides ("v3" and "v4" are older saved modes).
 export function matchType(mode, sides, teamSize) {
+  if (mode === "king_of_the_mountain") return `KOTH ${Math.min(Math.max(sides, 2), MAX_SIDES)}P`;
   const twoSided = mode === "1v1" || mode === "2v2";
   if (Object.hasOwn(MODES, mode ?? "") && !(twoSided && sides > 2)) return MODES[mode];
   const saved = /^v(\d+)$/.exec(mode ?? "");

@@ -34,6 +34,12 @@
       "url": "http://localhost:8787"
     },
     {
+      "name": "replay-site",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["scripts/serve-site.mjs", "build/site", "4177"],
+      "port": 4177
+    },
+    {
       "name": "play-site",
       "runtimeExecutable": "node",
       "runtimeArgs": ["scripts/serve-site.mjs", "build/play-site", "4176"],

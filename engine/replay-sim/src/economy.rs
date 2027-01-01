@@ -1,4 +1,5 @@
 use crate::geom::Vec2;
+use crate::hill::NEUTRAL;
 use crate::num::{numpy_round, python_round};
 use crate::replay::{Production, Replay, Unit, UnitType};
 use crate::sim::Random;
@@ -15,6 +16,8 @@ pub struct Economy {
     pub capitals: Vec<i32>,
     pub city_count: Vec<i32>,
     pub winner: Option<usize>,
+    /// Whether holding every capital and 80% of the cities wins.
+    pub city_victory: bool,
     pub dot_groups: Vec<Vec<Vec<usize>>>,
     pub city_groups: Vec<Vec<Vec<i32>>>,
     pub balances: Vec<Vec<f64>>,
@@ -34,7 +37,7 @@ impl Economy {
             }
         }
         let mut industrial_zones = vec![Vec::new(); sides];
-        for (i, &color) in territory.city_colors.iter().enumerate() {
+        for (i, &color) in territory.city_colors.iter().enumerate().filter(|(_, &color)| color != NEUTRAL) {
             industrial_zones[color].push(i as i32);
         }
         let city_count = territory.city_colors.len();
@@ -57,7 +60,7 @@ impl Economy {
         // than sides, or none) takes its first city, without looking through the
         // listed capitals. Native traces of 1.4.1 show this on both kinds of map.
         for side in capitals.len()..sides {
-            capitals.push(industrial_zones[side].first().copied().unwrap_or(-1));
+            capitals.push(industrial_zones[side].first().copied().unwrap_or(if replay.map.objectives.cities.is_empty() { -1 } else { 0 }));
         }
         Economy {
             funds,
@@ -67,6 +70,7 @@ impl Economy {
             capitals,
             city_count: vec![0; sides],
             winner: None,
+            city_victory: !replay.map.objectives.no_city_victory,
             dot_groups: vec![Vec::new(); sides],
             city_groups: vec![Vec::new(); sides],
             balances: vec![vec![0.0]; sides],
@@ -228,7 +232,7 @@ impl Economy {
         self.city_count = (0..sides).map(|side| territory.city_colors.iter().filter(|&&c| c == side).count() as i32).collect();
         let total: i32 = self.city_count.iter().sum();
         for side in 0..sides {
-            if (total as f64) * 0.8 < self.city_count[side] as f64 && self.capitals.iter().all(|&city| is_city(city) && territory.city_colors[city as usize] == side) {
+            if self.city_victory && (total as f64) * 0.8 < self.city_count[side] as f64 && self.capitals.iter().all(|&city| is_city(city) && territory.city_colors[city as usize] == side) {
                 self.winner = Some(side);
             }
         }

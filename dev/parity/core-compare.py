@@ -20,6 +20,7 @@ args = ap.parse_args()
 rep = oracle.load(args.replay)
 frames, end = oracle.events(rep)
 last = end if args.frames is None else min(end, args.frames)
+oracle.ENGINE = args.engine
 world = oracle.build(args.replay)
 cmd = [args.engine, args.replay, '--game-dir', oracle.GAME, '--max-frame', str(last), '--sample-every', str(args.every), '--sample-from', str(args.start), '-o', '-']
 proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -71,6 +72,11 @@ for frame in range(last + 1):
                 diffs.append(('morale', idx, snap['morale'][k], d['morale']))
         if snap['money'] != list(ecore['economy']['fields']['zrtyz']):
             diffs.append(('money', snap['money'], ecore['economy']['fields']['zrtyz']))
+        hill = ecore.get('hill')
+        if hill:
+            score = [before + hill['holders'].count(side) * (frame - hill['since']) for side, before in enumerate(hill['before'])]
+            if snap['score'] != score:
+                diffs.append(('score', snap['score'], score))
         if diffs:
             first_diff = frame
             print('first difference at frame', frame, '(engine state is before this frame\'s update)')

@@ -191,6 +191,37 @@ export function drawTerritoryLabels(renderer, state, mapSize, options, labels = 
   }
 }
 
+// The hill's time: how far above the hill, and its size, in 1920 by 1080 HUD pixels.
+const HILL_TIME = { y: 48, size: 32 };
+/** Each side's points in King of the Mountain: a frame of holding a hill is one point. */
+export function hillPoints(hill, frame) {
+  return hill.before.map((points, side) => points + hill.holders.filter((holder) => holder === side).length * (frame - hill.since));
+}
+/** How long the hill's holder has held it, above the hill. Kept in step with
+ * hill_time in engine/replay-sim/src/frame_draws.rs, which draws videos. */
+export function drawHill(renderer, state, mapSize) {
+  const hill = state.core.hill;
+  if (!hill?.target) return;
+  const [mw, mh] = mapSize,
+    points = hillPoints(hill, state.core.frame),
+    clock = (frames) => `${Math.floor(frames / 1800)}:${String(Math.floor(frames / 30) % 60).padStart(2, "0")}`;
+  for (const [index, city] of hill.cities.entries()) {
+    const holder = hill.holders[index],
+      at = state.core.city_positions?.[city];
+    if (!at || !rgb[holder]) continue;
+    renderer.text(
+      `hill${city}`,
+      `${clock(Math.min(points[holder], hill.target))} / ${clock(hill.target)}`,
+      [at[0] / mw, 1 - (at[1] - (HILL_TIME.y * mw) / 1920) / mh],
+      rgb[holder],
+      "center",
+      HILL_TIME.size,
+      1.5,
+      { world: true },
+    );
+  }
+}
+
 /** The stat graphs of the last minutes (stats-graph.js), or the game's old corner
  * counters when the renderer draws no HUD shapes. */
 export function drawStats(renderer, state, history = null, teams = null) {

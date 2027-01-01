@@ -530,6 +530,10 @@ body[data-view="page"] {
   gap: 2px;
   padding: 0 6px 4px 29px;
 }
+/* Nine player counts, 2 to 10, in two rows. */
+.dropdown-menu .ffa-counts.is-wide {
+  grid-template-columns: repeat(5, 1fr);
+}
 .dropdown[data-multi] .dropdown-menu button.ffa-count {
   justify-content: center;
   min-height: 26px;
@@ -878,10 +882,10 @@ body.dragging .dropzone {
   color: #ffa25c;
 }
 .troop-side-5 {
-  color: #22b14c;
+  color: #55ce58;
 }
 .troop-side-6 {
-  color: #00a2e8;
+  color: #48e4ce;
 }
 .troop-side-7 {
   color: #f4aec9;
@@ -893,7 +897,7 @@ body.dragging .dropzone {
   color: #b97a57;
 }
 .troop-side-10 {
-  color: #7f7f7f;
+  color: #e645a8;
 }
 .rep-labels {
   position: absolute;
@@ -1081,10 +1085,10 @@ button.player-name[aria-pressed="true"] {
   color: #ffa25c;
 }
 .green {
-  color: #22b14c;
+  color: #55ce58;
 }
 .cyan {
-  color: #00a2e8;
+  color: #48e4ce;
 }
 .pink {
   color: #f4aec9;
@@ -1095,8 +1099,8 @@ button.player-name[aria-pressed="true"] {
 .brown {
   color: #b97a57;
 }
-.grey {
-  color: #7f7f7f;
+.magenta {
+  color: #e645a8;
 }
 .stack,
 .groups-list {

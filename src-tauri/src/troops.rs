@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
-use replay_sim::replay::{gzip_time, CELL_GROUPS_SINCE};
+use replay_sim::replay::{gzip_time, read_json_file, CELL_GROUPS_SINCE};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -31,6 +31,11 @@ const MATCH_EVENTS_DONE: &str = "match-events.done";
 const BALANCED_MOUNTAINS_DONE: &str = "balanced-mountains.done";
 /// When 1.5.1 was released (2026-12-12 17:08:43 UTC).
 const BALANCED_MOUNTAINS_SINCE: u64 = 1_797_095_323;
+/// Written once the store has dropped the lines made for King of the Mountain games
+/// before the engine knew that mode.
+const HILL_DONE: &str = "king-of-the-mountain.done";
+/// The day before 1.5.4 added King of the Mountain (2026-12-31 00:00 UTC).
+const HILL_SINCE: u64 = 1_798_675_200;
 /// Points kept per side, enough for a smooth line across a card.
 const POINTS: usize = 30;
 /// Replays simulated at once, so the library stays responsive.
@@ -118,18 +123,22 @@ fn troop_lines(app: &AppHandle, store: &Path, replay: &Path) -> Result<Vec<Vec<u
     Ok(sides)
 }
 
-/// Whether the replay with this hash was written since then, from the gzip
-/// header of its backup. Replays without a backup or a header time are kept.
-fn written_since(since: u64, backups: &HashMap<String, PathBuf>, hash: &str) -> bool {
-    let Some(path) = backups.get(&hash.to_ascii_lowercase()) else { return false };
+/// Whether the replay was written since then, from its gzip header. One without a
+/// header time was not.
+fn written_since(since: u64, path: &Path) -> bool {
     let mut header = [0u8; 10];
     let read = fs::File::open(path).and_then(|mut file| file.read_exact(&mut header));
     read.is_ok() && gzip_time(&header).is_some_and(|time| u64::from(time) >= since)
 }
 
-/// Drops, once, the stored lines of replays written since then (see
-/// `CELL_GROUPS_DONE`), finding each replay by its hash among the backups.
-fn drop_lines_since(folder: &Path, backup_dir: &Path, done: &str, since: u64) -> Result<(), String> {
+/// Whether the replay is a King of the Mountain game.
+fn hill_game(path: &Path) -> bool {
+    written_since(HILL_SINCE, path) && read_json_file(path).is_ok_and(|replay| replay["mode"] == "king_of_the_mountain")
+}
+
+/// Drops, once, the stored lines of the replays `outdated` picks, finding each replay
+/// by its hash among the backups. Lines of replays without a backup are kept.
+fn drop_lines_of(folder: &Path, backup_dir: &Path, done: &str, outdated: impl Fn(&Path) -> bool) -> Result<(), String> {
     if folder.join(done).exists() {
         return Ok(());
     }
@@ -143,7 +152,7 @@ fn drop_lines_since(folder: &Path, backup_dir: &Path, done: &str, since: u64) ->
     } else {
         HashMap::new()
     };
-    drop_lines(folder, done, |line| line["h"].as_str().is_some_and(|hash| written_since(since, &backups, hash)))
+    drop_lines(folder, done, |line| line["h"].as_str().and_then(|hash| backups.get(&hash.to_ascii_lowercase())).is_some_and(|path| outdated(path)))
 }
 
 /// Drops, once, the stored lines without a single point (see `MATCH_EVENTS_DONE`).
@@ -186,8 +195,13 @@ fn drop_lines(folder: &Path, done: &str, outdated: impl Fn(&serde_json::Value) -
 pub async fn replay_troop_store(app: AppHandle) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let folder = crate::media_cache_dir(&app, CACHE)?;
-        for (done, since) in [(CELL_GROUPS_DONE, CELL_GROUPS_SINCE), (BALANCED_MOUNTAINS_DONE, BALANCED_MOUNTAINS_SINCE)] {
-            if let Err(error) = crate::replay_backup_dir(&app).and_then(|backups| drop_lines_since(&folder, &backups, done, since)) {
+        let outdated: [(&str, fn(&Path) -> bool); 3] = [
+            (CELL_GROUPS_DONE, |path| written_since(CELL_GROUPS_SINCE, path)),
+            (BALANCED_MOUNTAINS_DONE, |path| written_since(BALANCED_MOUNTAINS_SINCE, path)),
+            (HILL_DONE, hill_game),
+        ];
+        for (done, outdated) in outdated {
+            if let Err(error) = crate::replay_backup_dir(&app).and_then(|backups| drop_lines_of(&folder, &backups, done, outdated)) {
                 eprintln!("Could not drop outdated troop lines ({done}): {error}");
             }
         }
@@ -287,12 +301,27 @@ mod tests {
         for hash in ["old", "new", "missing"] {
             append_to_store(&store, hash, &[vec![1]]).unwrap();
         }
-        drop_lines_since(folder.path(), backups.path(), CELL_GROUPS_DONE, CELL_GROUPS_SINCE).unwrap();
+        drop_lines_of(folder.path(), backups.path(), CELL_GROUPS_DONE, |path| written_since(CELL_GROUPS_SINCE, path)).unwrap();
         let kept = "{\"h\":\"old\",\"s\":[[1]]}\n{\"h\":\"missing\",\"s\":[[1]]}\n";
         assert_eq!(fs::read_to_string(&store).unwrap(), kept);
         // Lines made again afterwards stay.
         append_to_store(&store, "new", &[vec![2]]).unwrap();
-        drop_lines_since(folder.path(), backups.path(), CELL_GROUPS_DONE, CELL_GROUPS_SINCE).unwrap();
+        drop_lines_of(folder.path(), backups.path(), CELL_GROUPS_DONE, |path| written_since(CELL_GROUPS_SINCE, path)).unwrap();
         assert!(fs::read_to_string(&store).unwrap().ends_with("{\"h\":\"new\",\"s\":[[2]]}\n"));
+    }
+
+    #[test]
+    fn only_lines_of_king_of_the_mountain_games_are_dropped() {
+        let folder = tempfile::tempdir().unwrap();
+        let backups = tempfile::tempdir().unwrap();
+        let store = folder.path().join(STORE);
+        for mode in ["classic", "king_of_the_mountain"] {
+            let mut file = flate2::GzBuilder::new().mtime(HILL_SINCE as u32 + 1).write(Vec::new(), flate2::Compression::fast());
+            file.write_all(format!("{{\"version\":\"1.5.4\",\"mode\":\"{mode}\"}}").as_bytes()).unwrap();
+            fs::write(backups.path().join(format!("{mode}.rep")), file.finish().unwrap()).unwrap();
+            append_to_store(&store, mode, &[vec![1]]).unwrap();
+        }
+        drop_lines_of(folder.path(), backups.path(), HILL_DONE, hill_game).unwrap();
+        assert_eq!(fs::read_to_string(&store).unwrap(), "{\"h\":\"classic\",\"s\":[[1]]}\n");
     }
 }

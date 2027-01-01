@@ -367,6 +367,11 @@ impl MapSurface {
     /// The native surface is scaled before lookup. Quantize world coordinates
     /// only after scaling the complete RGB raster, then apply replay geometry.
     pub fn rasterize(&self, cities: &[Vec2], bridges: &[Vec<Vec2>], width: usize, height: usize, pygame_ce_fill: bool) -> Result<MapSurface, String> {
+        self.rasterize_cleared(cities, bridges, width, height, pygame_ce_fill, &[])
+    }
+
+    /// `rasterize` with the mountains around `clearings` made plains (`hill::CLEARING`).
+    pub fn rasterize_cleared(&self, cities: &[Vec2], bridges: &[Vec<Vec2>], width: usize, height: usize, pygame_ce_fill: bool, clearings: &[Vec2]) -> Result<MapSurface, String> {
         let mut ids = vec![0u8; width * height];
         let mut raster = vec![0u8; width * height * 3];
         let (w, h) = (self.width, self.height);
@@ -391,6 +396,23 @@ impl MapSurface {
                     (255, 255, 0) => 9,
                     _ => 0,
                 };
+            }
+        }
+        for centre in clearings {
+            let (cx, cy, reach) = (trunc_i32(centre.x) as i64, trunc_i32(centre.y) as i64, crate::hill::CLEARING);
+            for y in (cy - reach).max(0)..=(cy + reach).min(height as i64 - 1) {
+                for x in (cx - reach).max(0)..=(cx + reach).min(width as i64 - 1) {
+                    if (x - cx) * (x - cx) + (y - cy) * (y - cy) > reach * reach {
+                        continue;
+                    }
+                    let i = y as usize * width + x as usize;
+                    if ids[i] == Terrain::Mountain as u8 {
+                        ids[i] = Terrain::Plains as u8;
+                    }
+                    if raster[i * 3..i * 3 + 3] == [109, 107, 111] {
+                        raster[i * 3..i * 3 + 3].copy_from_slice(&[161, 194, 70]);
+                    }
+                }
             }
         }
         for bridge in bridges {

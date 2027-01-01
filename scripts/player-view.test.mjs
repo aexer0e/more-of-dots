@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { decodePng } from './recolor-sides.mjs';
 import { Renderer } from '../src/player/local-renderer.js';
 import { zoomView } from '../src/player/view.js';
-import { captureCentre, flagPosition, flagSize } from '../src/player/overlays.js';
+import { captureCentre, drawHill, flagPosition, flagSize } from '../src/player/overlays.js';
 import { frontLines } from '../src/player/frontline.js';
 import { SIDE_NAMES, SIDE_RGB } from '../src/shared/sides.js';
 import { tankNames } from '../src/site/drafting/tanks.js';
@@ -180,4 +180,20 @@ test('zoom limits and translations keep every viewport edge covered', () => {
     }
   }
   assert.deepEqual(zoomView(view, [.8, .3], .001), { zoom: 1, x: 0, y: 0 });
+});
+
+test("the hill shows how long its holder has held it, in the holder's colour", () => {
+  const drawn = [];
+  const renderer = { text: (...args) => drawn.push(args) };
+  const state = (frame, hill) => ({ core: { frame, hill, city_positions: [[100, 100], [800, 450]] } });
+  const hill = { cities: [1], target: 12600, holders: [1], since: 1000, before: [300, 1800] };
+  drawHill(renderer, state(2830, hill), [1600, 900]);
+  assert.deepEqual(drawn[0].slice(0, 5), ['hill1', '2:01 / 7:00', [0.5, 1 - 410 / 900], SIDE_RGB[1], 'center']);
+  // After the win the clock stays at the target.
+  drawHill(renderer, state(20000, hill), [1600, 900]);
+  assert.equal(drawn[1][1], '7:00 / 7:00');
+  // Nothing is drawn while no side holds it, nor in other modes.
+  drawHill(renderer, state(50, { ...hill, holders: [-1] }), [1600, 900]);
+  drawHill(renderer, state(50, null), [1600, 900]);
+  assert.equal(drawn.length, 2);
 });

@@ -1431,6 +1431,10 @@ p {
   grid-template-columns: repeat(4, 1fr);
   padding: 0 6px 4px 29px;
 }
+/* Nine player counts, 2 to 10, in two rows. */
+.filter-menu .ffa-counts.is-wide {
+  grid-template-columns: repeat(5, 1fr);
+}
 
 .filter-menu .ffa-count {
   border: 1px solid var(--line-strong);
@@ -1729,12 +1733,12 @@ p {
 .troop-side-2 { color: #ff6b6b; }
 .troop-side-3 { color: #c084fc; }
 .troop-side-4 { color: #ffa25c; }
-.troop-side-5 { color: #22b14c; }
-.troop-side-6 { color: #00a2e8; }
+.troop-side-5 { color: #55ce58; }
+.troop-side-6 { color: #48e4ce; }
 .troop-side-7 { color: #f4aec9; }
 .troop-side-8 { color: #b2b200; }
 .troop-side-9 { color: #b97a57; }
-.troop-side-10 { color: #7f7f7f; }
+.troop-side-10 { color: #e645a8; }
 
 .replay-play-button {
   align-items: center;
@@ -3217,11 +3221,11 @@ p {
 }
 
 .player-5 {
-  color: #22b14c;
+  color: #55ce58;
 }
 
 .player-6 {
-  color: #00a2e8;
+  color: #48e4ce;
 }
 
 .player-7 {
@@ -3237,7 +3241,7 @@ p {
 }
 
 .player-10 {
-  color: #7f7f7f;
+  color: #e645a8;
 }
 
 .winner-line {

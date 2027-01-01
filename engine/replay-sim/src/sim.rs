@@ -2,6 +2,7 @@
 
 use crate::economy::Economy;
 use crate::geom::{trunc_i32, Vec2};
+use crate::hill::{Score, NEUTRAL};
 use crate::grid::{PointGrid, HEAL_CELL};
 use crate::movement;
 use crate::num::python_round;
@@ -101,6 +102,17 @@ impl Simulator {
         let sides = replay.side_count();
         let mut territory = Territory::new(replay.map.width, replay.map.height, sides, &replay.units, &replay.map.cities);
         territory.cell_groups = replay.cell_groups();
+        let objectives = &replay.map.objectives;
+        if !objectives.neutral.is_empty() {
+            let mut city_colors = std::mem::take(&mut territory.city_colors);
+            for &city in &objectives.neutral {
+                city_colors[city] = NEUTRAL;
+            }
+            let cell_groups = territory.cell_groups;
+            territory = Territory::with_city_colors(replay.map.width, replay.map.height, sides, city_colors);
+            territory.cell_groups = cell_groups;
+        }
+        territory.score = Score::new(objectives.cities.clone(), objectives.target, &territory.city_colors, sides);
         let economy = Economy::new(&replay, &territory);
         let pending_orders = std::mem::take(&mut replay.orders);
         Simulator {
@@ -238,6 +250,9 @@ impl Simulator {
                 crate::territory::living_cells(self.scratch.living(), &self.replay.units, &mut cells);
                 self.territory.update_cells(influence_units, cells, &self.replay.map.cities);
                 self.territory_cells = self.territory.take_spare_cells();
+                if let (None, Some(winner)) = (self.economy.winner, self.territory.score.winner) {
+                    self.economy.winner = Some(winner);
+                }
             }
             Some(remote) => {
                 let mut cells = Vec::new();

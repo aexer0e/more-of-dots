@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { needsMountainRefresh, needsSupplyRefresh, parseTroopStore, reduceTroops, troopCurves, troopLinesMarkup } from '../src/replays/troop-lines.ts';
+import { needsHillCheck, needsMountainRefresh, needsSupplyRefresh, parseTroopStore, reduceTroops, troopCurves, troopLinesMarkup } from '../src/replays/troop-lines.ts';
 
 test('only potentially stale 1.5.1 troop lines need a refresh, once', () => {
   const record = { version: '1.5.1', added: Date.parse('2026-12-14T11:26:01Z') };
@@ -58,4 +58,10 @@ test('site lines of 1.5.1 and 1.5.2 replays are made once more for the mountain 
   assert.equal(needsMountainRefresh({ version: '1.5.2' }), true);
   assert.equal(needsMountainRefresh({ version: '1.5.2', mountainsChecked: true }), false);
   for (const version of ['1.4.1', '1.5.3', undefined]) assert.equal(needsMountainRefresh({ version }), false);
+});
+
+test('kept 1.5.4 replays are read once more to find King of the Mountain games', () => {
+  assert.equal(needsHillCheck({ version: '1.5.4' }), true);
+  assert.equal(needsHillCheck({ version: '1.5.4', kothChecked: true }), false);
+  for (const version of ['1.5.3', '1.5.5', null, undefined]) assert.equal(needsHillCheck({ version }), false);
 });

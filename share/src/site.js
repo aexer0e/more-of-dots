@@ -54,10 +54,11 @@ async function sharedPreview(env, id) {
   }
   const names = JSON.parse(row.players);
   const ffa = names.length > 2;
-  const mode = row.custom === 2 ? "Nations" : row.mode;
+  const hill = row.mode?.startsWith("KOTH ");
+  const mode = row.custom === 2 ? "Nations" : hill ? "King of the Hill" : row.mode;
   const location = await previewLocation({ mapKey: row.mapKey, ref: row.map, nations: mode === "Nations" });
   return {
-    title: ffa ? names.length + "-player FFA" : names.join(" vs ") || "A shared replay",
+    title: ffa ? names.length + (hill ? "-player King of the Hill" : "-player FFA") : names.join(" vs ") || "A shared replay",
     description: [ffa ? names.join(", ") : mode, location, row.frames && clock(row.frames), row.version && "v"+row.version].filter(Boolean).join(" · "),
     image: row.card || env.BROWSER ? "og/r/"+id+".jpg?v=" + CARD_VERSION : null,
   };

@@ -19,6 +19,8 @@ test('link descriptions use registered codes, official names and no Nations plac
   assert.equal((await preview(replay, { map: '55' })).description, '1v1 · Zolamare 55 · 0:30');
   assert.equal((await preview(replay, { custom: 2 })).description, 'Nations · 0:30');
   assert.equal((await preview(replay, { mapKey: key })).description, '1v1 · 6451 · 0:30');
+  assert.equal((await preview(replay, { map: '55', mode: 'KOTH 2P' })).description, 'King of the Hill · Zolamare 55 · 0:30');
+  assert.equal((await preview(replay, { map: '55', mode: 'KOTH 3P', players: '["A","B","C"]' })).title, '3-player King of the Hill');
   const draft = await preview('drafting?match=722fcd24-3291-4382-b04f-bedfd88e7500', {
     map: key, label: '#db68f0f57b',
     players: JSON.stringify([{ team: 0, name: 'Blue' }, { team: 1, name: 'Red' }]),

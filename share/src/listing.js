@@ -1,7 +1,7 @@
 // The list of every shared replay, for the site's All replays section:
 //   GET /replays?sort=&modes=&maps=&player=&map=&q=&refs=&min=&max=&offset=&limit=
 //     sort    newest (the default), oldest, shortest or longest
-//     modes   match formats to show, comma separated (1v1,2v2,3P to 10P,Blitz,Experiment,Avalanche); all when left out
+//     modes   match formats to show, comma separated (1v1,2v2,3P to 10P,KOTH 2P to KOTH 10P,Blitz,Experiment,Avalanche); all when left out
 //     maps    vanilla, custom, nations or several, comma separated; all when left out
 //     player  one player's replays, by exact name in any case
 //     map     one map's replays, by its keys, comma separated (an official map can be
@@ -30,7 +30,8 @@ import { details, fromBase64, replayText } from "./replay.js";
 import { MAX_SIDES } from "../../src/shared/sides.js";
 import { nationCell, nationsKey, nationsKeyPrefix } from "../../src/shared/nations.js";
 
-export const MATCH_TYPES = ["1v1", "2v2", ...Array.from({ length: MAX_SIDES - 2 }, (_, i) => `${i + 3}P`), "Blitz", "Experiment", "Avalanche"];
+export const MATCH_TYPES = ["1v1", "2v2", ...Array.from({ length: MAX_SIDES - 2 }, (_, i) => `${i + 3}P`),
+  ...Array.from({ length: MAX_SIDES - 1 }, (_, i) => `KOTH ${i + 2}P`), "Blitz", "Experiment", "Avalanche"];
 /// The kinds of map, by their value in the custom column.
 export const MAP_KINDS = ["vanilla", "custom", "nations"];
 const MAX_THUMB = 768 << 10;
@@ -70,11 +71,13 @@ export async function columns(text) {
   return { players: JSON.stringify(players), frames, version, mode, custom: kind, map: mapRef, mapKey, thumb };
 }
 
-/// Reads a stored replay again and fills in its details.
+/// Reads a stored replay again and fills in its details. A game found to be King of the
+/// Hill has its card drawn again: cards made before the mode was known call it 1v1 or FFA.
 export async function describe(env, id, data) {
   const c = await columns(await replayText(new Uint8Array(data)));
-  await env.DB.prepare("UPDATE replays SET players = ?, frames = ?, version = ?, mode = ?, custom = ?, map = ?, map_key = ?, thumb = ? WHERE id = ?")
-    .bind(c.players, c.frames, c.version, c.mode, c.custom, c.map, c.mapKey, c.thumb, id)
+  await env.DB.prepare("UPDATE replays SET players = ?1, frames = ?2, version = ?3, mode = ?4, custom = ?5, map = ?6, map_key = ?7, thumb = ?8, " +
+    "card_version = CASE WHEN ?9 AND mode IS NULL THEN 0 ELSE card_version END, render_after = CASE WHEN ?9 AND mode IS NULL THEN 0 ELSE render_after END WHERE id = ?10")
+    .bind(c.players, c.frames, c.version, c.mode, c.custom, c.map, c.mapKey, c.thumb, c.mode.startsWith("KOTH ") ? 1 : 0, id)
     .run();
   return c;
 }

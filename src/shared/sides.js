@@ -4,14 +4,15 @@
 export const MAX_SIDES = 10;
 
 /** The game's colour names; artwork files are named after them (blue_tank_100.png). */
-export const SIDE_NAMES = ["blue", "red", "purple", "orange", "green", "cyan", "pink", "yellow", "brown", "grey"];
+export const SIDE_NAMES = ["blue", "red", "purple", "orange", "green", "cyan", "pink", "yellow", "brown", "magenta"];
 
-export const SIDE_LABELS = ["Blue", "Red", "Purple", "Orange", "Green", "Cyan", "Pink", "Yellow", "Brown", "Grey"];
+export const SIDE_LABELS = ["Blue", "Red", "Purple", "Orange", "Green", "Cyan", "Pink", "Yellow", "Brown", "Magenta"];
 
-/** The game's own colour of each side. */
+/** The game's own colour of each side, as of War of Dots 1.5.4, which made green and cyan
+ * lighter and replaced grey with magenta. */
 export const SIDE_RGB = [
-  [0, 0, 255], [255, 0, 0], [156, 0, 187], [255, 140, 57], [34, 177, 76],
-  [0, 162, 232], [244, 174, 201], [178, 178, 0], [185, 122, 87], [127, 127, 127],
+  [0, 0, 255], [255, 0, 0], [156, 0, 187], [255, 140, 57], [85, 206, 88],
+  [72, 228, 206], [244, 174, 201], [178, 178, 0], [185, 122, 87], [175, 0, 114],
 ];
 
 const hex = ([r, g, b]) => `#${[r, g, b].map((n) => n.toString(16).padStart(2, "0")).join("")}`;

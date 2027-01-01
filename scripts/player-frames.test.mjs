@@ -60,7 +60,7 @@ test("JSON lines chunks keep each record and its sound cues", async () => {
 });
 
 test("binary frames repeat paths, contours and the economy from the previous frame", async () => {
-  const core = { economy: { fields: { zrtyz: [10, 20] } }, troop_casualties: [1, 0], strength: [3, 4], capitals: [], city_colors: [1, 0] };
+  const core = { economy: { fields: { zrtyz: [10, 20] } }, troop_casualties: [1, 0], strength: [3, 4], capitals: [], city_colors: [1, -1], hill: { cities: [1], target: 12600, holders: [-1], since: 0, before: [0, 0] } };
   const unit = (w, x, path) => {
     w.u16(7), w.u8(1), w.u8(2), w.u8(1 | 4), w.u8(1), w.u16(0), w.u16(12);
     w.f32(x), w.f32(50), w.f64(49.999), w.f32(100), w.f32(80);
@@ -98,7 +98,8 @@ test("binary frames repeat paths, contours and the economy from the previous fra
   assert.deepEqual(second.dots[0].path, [[20, 30]]);
   assert.deepEqual(second.render.contours, [[[[0.5, 1.25], [2, 3]]]]);
   assert.deepEqual(second.core.strength, [3, 4]);
-  assert.deepEqual(second.core.cities, [{ position: [100, 200], color: 1 }, { position: [300, 400], color: 0 }]);
+  assert.deepEqual(second.core.cities, [{ position: [100, 200], color: 1 }, { position: [300, 400], color: -1 }]);
+  assert.deepEqual(second.core.hill, core.hill);
   assert.deepEqual(second.core.city_positions, staticRecord.static_core.city_positions);
   assert.deepEqual(second.core.dead_dots.map((d) => [d.frame, d.color, d.type, d.ship, d.position]), [
     [39, 0, "tank", false, [5, 6]],

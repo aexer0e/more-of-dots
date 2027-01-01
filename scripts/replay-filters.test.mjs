@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { FFA_TYPES, MATCH_TYPES, matchType, matchesReplay, modeLabels, modeSummary, matchupTitle, normalize, replaySuggestions, toggleMatchType } from '../src/replays/filters.ts';
+import { FFA_TYPES, HILL_TYPES, MATCH_TYPES, matchType, matchesReplay, modeLabels, modeSummary, matchupTitle, normalize, replaySuggestions, toggleMatchType, typeName } from '../src/replays/filters.ts';
 import { details, matchType as workerMatchType } from '../share/src/replay.js';
 import { canonical, expiry } from '../share/src/leaderboard.js';
 import { columns, MATCH_TYPES as WORKER_TYPES, troopsOf } from '../share/src/listing.js';
@@ -132,20 +132,33 @@ test('free-for-alls are named by their number of players, up to ten', () => {
   assert.equal(matchType('v4', 2, 1), '4P', 'an older saved mode still names its size');
   assert.equal(matchType(null, 12, 1), '10P');
   assert.deepEqual(WORKER_TYPES, MATCH_TYPES, 'the share worker lists the same formats');
-  for (const mode of [null, '1v1', '2v2', 'v3', 'v4', 'ffa', 'classic', 'blitz', 'experiment', 'avalanche'])
+  for (const mode of [null, '1v1', '2v2', 'v3', 'v4', 'ffa', 'classic', 'blitz', 'experiment', 'avalanche', 'king_of_the_mountain'])
     for (let sides = 1; sides <= 11; sides++)
       for (const team of [1, 2]) assert.equal(workerMatchType(mode, sides, team), matchType(mode, sides, team), `${mode} ${sides} ${team}`);
 });
 
 test('the Mode filter folds the free-for-all counts into FFA', () => {
-  assert.deepEqual(modeLabels(new Set(MATCH_TYPES)), ['1v1', '2v2', 'FFA', 'Blitz', 'Experiment', 'Avalanche']);
+  assert.deepEqual(modeLabels(new Set(MATCH_TYPES)), ['1v1', '2v2', 'FFA', 'King of the Hill', 'Blitz', 'Experiment', 'Avalanche']);
   assert.deepEqual(modeLabels(new Set(['3P', '4P'])), ['FFA 3P-4P']);
   assert.deepEqual(modeLabels(new Set(['1v1', '10P'])), ['1v1', 'FFA 10P']);
   assert.deepEqual(modeLabels(new Set(['3P', '10P'])), ['FFA 3, 10P']);
   assert.equal(modeSummary(new Set(MATCH_TYPES)), 'All');
-  assert.equal(modeSummary(new Set(MATCH_TYPES.filter((type) => type !== '3P'))), '6 modes');
+  assert.equal(modeSummary(new Set(MATCH_TYPES.filter((type) => type !== '3P'))), '7 modes');
   assert.equal(modeSummary(new Set(['1v1', ...FFA_TYPES])), '1v1, FFA');
   assert.equal(modeSummary(new Set(['1v1'])), '1v1');
+});
+
+test('King of the Hill is a mode of its own, by its number of players', () => {
+  assert.deepEqual(HILL_TYPES, [2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `KOTH ${n}P`));
+  assert.equal(matchType('king_of_the_mountain', 2, 1), 'KOTH 2P');
+  assert.equal(matchType('king_of_the_mountain', 8, 1), 'KOTH 8P');
+  assert.equal(typeName('KOTH 8P'), 'King of the Hill 8P');
+  assert.equal(typeName('8P'), '8P');
+  assert.deepEqual(modeLabels(new Set(['8P', 'KOTH 2P', 'KOTH 3P'])), ['FFA 8P', 'King of the Hill 2P-3P']);
+  assert.equal(modeSummary(new Set(HILL_TYPES)), 'King of the Hill');
+  const game = record(['Ann', 'Eve'], 'f14', { matchType: 'KOTH 2P' });
+  assert.equal(matchesReplay(game, filters({ enabledTypes: new Set(['1v1']) })), false);
+  assert.equal(matchesReplay(game, filters({ enabledTypes: new Set(HILL_TYPES) })), true);
 });
 
 test('card troop lines are kept for up to ten sides', () => {

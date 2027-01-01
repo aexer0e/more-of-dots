@@ -8,6 +8,7 @@ pub mod economy;
 pub mod frame_draws;
 pub mod geom;
 pub mod grid;
+pub mod hill;
 pub mod movement;
 pub mod num;
 pub mod output;

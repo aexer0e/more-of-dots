@@ -2,6 +2,7 @@
 
 use crate::deployments;
 use crate::geom::Vec2;
+use crate::hill::{self, Objectives};
 use crate::surface::{MapFiles, MapSurface};
 use flate2::read::GzDecoder;
 use serde_json::{json, Map, Value};
@@ -157,6 +158,8 @@ pub struct ReplayMap {
     pub motorised: Vec<Vec<Vec2>>,
     pub cities: Vec<Vec2>,
     pub capitals: Vec<i32>,
+    /// What the match is decided by besides its cities (King of the Mountain).
+    pub objectives: Objectives,
 }
 
 pub struct Replay {
@@ -187,7 +190,7 @@ pub const CELL_GROUPS_SINCE: u64 = 1_797_247_561;
 pub const MAX_SIDES: usize = 10;
 
 /// The game's side colors, in side order.
-pub const SIDE_COLORS: [&str; MAX_SIDES] = ["blue", "red", "purple", "orange", "green", "cyan", "pink", "yellow", "brown", "grey"];
+pub const SIDE_COLORS: [&str; MAX_SIDES] = ["blue", "red", "purple", "orange", "green", "cyan", "pink", "yellow", "brown", "magenta"];
 
 /// The game's text and line color for each side, from its colour table.
 pub const SIDE_RGB: [[i32; 3]; MAX_SIDES] = [
@@ -195,12 +198,12 @@ pub const SIDE_RGB: [[i32; 3]; MAX_SIDES] = [
     [255, 0, 0],
     [156, 0, 187],
     [255, 140, 57],
-    [34, 177, 76],
-    [0, 162, 232],
+    [85, 206, 88],
+    [72, 228, 206],
     [244, 174, 201],
     [178, 178, 0],
     [185, 122, 87],
-    [127, 127, 127],
+    [175, 0, 114],
 ];
 
 /// The game's world size for a map image: 960-wide images play at 1600x900, the
@@ -276,9 +279,9 @@ impl Replay {
     }
 
     pub fn approximate_rules(&self) -> bool {
-        !matches!(self.version.as_str(), "1.4.1" | "1.5.1" | "1.5.2" | "1.5.3")
+        !matches!(self.version.as_str(), "1.4.1" | "1.5.1" | "1.5.2" | "1.5.3" | "1.5.4")
             || self.legacy_production
-            || !matches!(self.source_mode.as_str(), "classic" | "blitz" | "experiment" | "avalanche" | "1v1" | "2v2" | "v3" | "v4" | "ffa")
+            || !matches!(self.source_mode.as_str(), "classic" | "blitz" | "experiment" | "avalanche" | "1v1" | "2v2" | "v3" | "v4" | "ffa" | "king_of_the_mountain")
     }
 
     pub fn simulation_profile(&self) -> &'static str {
@@ -360,8 +363,9 @@ impl Replay {
         }
         let version_name = text(root, "version").unwrap_or("unknown").to_string();
         let pygame_ce_raster = version_below(&version_name, [1, 3, 7, -1]) != Some(true);
-        let map = ReplayMap::read(&map_value, replay_dir, pygame_ce_raster, files)?;
         let match_mode = text(root, "mode").or_else(|| text(&map_value, "mode")).unwrap_or("classic").to_string();
+        let hill = deployments::normalize_mode(Some(&match_mode)) == "king_of_the_mountain";
+        let map = ReplayMap::read(&map_value, replay_dir, pygame_ce_raster, hill, files)?;
         let mut mode_name = deployments::rules_mode(Some(&match_mode)).to_string();
         // Files with new/unknown version strings still get a playback attempt. The
         // command schema determines production behavior, not an allowlist of versions.
@@ -493,21 +497,22 @@ impl Replay {
 }
 
 impl ReplayMap {
-    fn read(map: &Value, replay_dir: &Path, pygame_ce_raster: bool, files: &mut MapFiles) -> Result<ReplayMap, String> {
+    /// With `hill`, the map is set up for King of the Mountain unless it already is.
+    fn read(map: &Value, replay_dir: &Path, pygame_ce_raster: bool, hill: bool, files: &mut MapFiles) -> Result<ReplayMap, String> {
         fn sides(map: &Value, name: &str, side_count: usize) -> Result<Vec<Vec<Vec2>>, String> {
             let Some(value) = map.get(name) else { return Ok(vec![Vec::new(); side_count]) };
             array(value)?.iter().map(|side| array(side)?.iter().map(point).collect()).collect()
         }
-        let cities = match map.get("cities") {
+        let mut cities = match map.get("cities") {
             Some(value) => array(value)?.iter().map(point).collect::<Result<Vec<_>, _>>()?,
             None => Vec::new(),
         };
-        let infantry = sides(map, "infantry", 2)?;
+        let mut infantry = sides(map, "infantry", 2)?;
         if !(2..=MAX_SIDES).contains(&infantry.len()) {
             return Err(format!("The simulation profile supports two to {MAX_SIDES} colors."));
         }
-        let tanks = sides(map, "tanks", infantry.len())?;
-        let motorised = sides(map, "motorised", infantry.len())?;
+        let mut tanks = sides(map, "tanks", infantry.len())?;
+        let mut motorised = sides(map, "motorised", infantry.len())?;
         if tanks.len() != infantry.len() || motorised.len() != infantry.len() {
             return Err("Deployment arrays must have the same number of colors.".into());
         }
@@ -533,12 +538,28 @@ impl ReplayMap {
             None => Vec::new(),
         };
         let (width, height) = world_size(surface.width);
-        let surface = surface.rasterize(&cities, &bridges, width, height, pygame_ce_raster)?;
-        let capitals = match map.get("capitals") {
+        let mut capitals = match map.get("capitals") {
             Some(value) => array(value)?.iter().map(int32).collect::<Result<Vec<_>, _>>()?,
             None => Vec::new(),
         };
-        Ok(ReplayMap { width, height, map_surface: source_surface.filter(|s| !s.trim().is_empty()), surface, infantry, tanks, motorised, cities, capitals })
+        // The game adds these to a map as it sets it up, and a recorded map keeps them.
+        let indices = |name: &str| -> Result<Vec<usize>, String> {
+            let Some(value) = map.get(name).filter(|value| !value.is_null()) else { return Ok(Vec::new()) };
+            array(value)?.iter().map(|index| index.as_u64().map(|index| index as usize).filter(|&index| index < cities.len()).ok_or_else(|| format!("The map's {name} must be numbers of its cities."))).collect()
+        };
+        let mut objectives = Objectives {
+            cities: indices("objectives")?,
+            neutral: indices("neutral_cities")?,
+            target: number(map, "score_target").map(|target| target.max(0.0) as u32),
+            no_city_victory: map.get("city_victory") == Some(&Value::Bool(false)),
+        };
+        if hill && objectives.cities.is_empty() {
+            let mut layout = hill::Layout { infantry: &mut infantry, tanks: &mut tanks, motorised: &mut motorised, cities: &mut cities, capitals: &mut capitals };
+            objectives = hill::prepare(&mut layout, &surface, width, height);
+        }
+        let clearings: Vec<Vec2> = if hill { objectives.cities.iter().map(|&city| cities[city]).collect() } else { Vec::new() };
+        let surface = surface.rasterize_cleared(&cities, &bridges, width, height, pygame_ce_raster, &clearings)?;
+        Ok(ReplayMap { width, height, map_surface: source_surface.filter(|s| !s.trim().is_empty()), surface, infantry, tanks, motorised, cities, capitals, objectives })
     }
 }
 

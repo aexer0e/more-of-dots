@@ -26,8 +26,8 @@ import { needsEventRefresh } from "../shared/replay-events.js";
 import { downloadLink, fetchShared, listShared, suggestShared, thumbLink, unshareReplay } from "./share.js";
 import { addTroops, copy, copyShareLink, downloadKept, identityPicture, mapIdentity, mapKeys, mapLabel, mapName, mapPicture, publishedMaps, replayTroops, shareLink } from "./sharing.js";
 import { box, connect, layout, nextMatches, roundName, sides } from "./bracket.js";
-import { troopLinesMarkup } from "../replays/troop-lines";
-import { FFA_TYPES, MATCH_TYPES, allows, modeSummary, narrows } from "../replays/filters";
+import { needsHillCheck, troopLinesMarkup } from "../replays/troop-lines";
+import { MATCH_TYPES, MODE_GROUPS, allows, modeSummary, narrows, playersOf, typeName } from "../replays/filters";
 import { SIDE_NAMES } from "../shared/sides.js";
 import { cached, leaderboardRankIndex, retrieve, setLeaderboardSource } from "../leaderboard/client";
 import { leave as leaveForPlay } from "../play/handoff.js";
@@ -250,8 +250,8 @@ function when(time, now = new Date()) {
 /// where Play and the card's buttons show on hover.
 function card({ href, label, picture, troops = "", map, mapId = null, length = "", mode = "", players, draftPlayers = null, filter = null, time = 0, title = "", actions = "", corner = "", attrs = "", playButton = null }) {
   const modeLabel = !mode ? "<span></span>"
-    : filter ? `<button type="button" class="rep-label mode" data-filter-mode="${escape(mode)}" title="Show only ${escape(mode)}">${escape(mode)}</button>`
-    : `<span class="rep-label mode">${escape(mode)}</span>`;
+    : filter ? `<button type="button" class="rep-label mode" data-filter-mode="${escape(mode)}" title="Show only ${escape(typeName(mode))}">${escape(mode)}</button>`
+    : `<span class="rep-label mode" title="${escape(typeName(mode))}">${escape(mode)}</span>`;
   const on = filter?.map?.id === mapId;
   const mapLabelMarkup = filter && mapId
     ? `<button type="button" class="rep-label" data-filter-map="${escape(mapId)}" data-map-name="${escape(map)}" aria-pressed="${on}" title="${on ? "Show every map" : `Show replays on ${escape(map)}`}">${escape(map)}</button>`
@@ -390,13 +390,16 @@ function choose() {
 // format, kind of map and length. "Your replays" are filtered here; "All replays",
 // every replay shared from the site or the app, by the share worker.
 const SORTS = [["newest", "Newest"], ["oldest", "Oldest"], ["shortest", "Shortest"], ["longest", "Longest"]];
-// Free-for-alls are one option, FFA, with its player counts chosen below it.
-const MODES = [["1v1", "1v1"], ["2v2", "2v2"], ["FFA", "FFA"], ...FFA_TYPES.map((type) => [type, type.replace("P", "")]), ["Blitz", "Blitz"], ["Experiment", "Experiment"], ["Avalanche", "Avalanche"]];
-const ffaChecked = (selected) => {
-  const chosen = FFA_TYPES.filter((type) => selected.has(type)).length;
-  return chosen === FFA_TYPES.length ? "true" : chosen ? "mixed" : "false";
+// Free-for-alls are one option, FFA, with its player counts chosen below it, and so is
+// King of the Hill.
+const COUNTED = MODE_GROUPS.filter((group) => group.types.length > 1);
+const countedGroup = (label) => COUNTED.find((group) => group.label === label);
+const MODES = MODE_GROUPS.flatMap(({ label, types }) => [[label, label], ...(types.length > 1 ? types.map((type) => [type, String(playersOf(type))]) : [])]);
+const groupChecked = ({ types }, selected) => {
+  const chosen = types.filter((type) => selected.has(type)).length;
+  return chosen === types.length ? "true" : chosen ? "mixed" : "false";
 };
-const modeChecked = (selected, value) => (value === "FFA" ? ffaChecked(selected) : String(selected.has(value)));
+const modeChecked = (selected, value) => (countedGroup(value) ? groupChecked(countedGroup(value), selected) : String(selected.has(value)));
 const MAP_KINDS = [["vanilla", "Vanilla"], ["custom", "Custom"], ["nations", "Nations"]];
 const kindLabel = (kind) => MAP_KINDS.find(([value]) => value === kind)?.[1] ?? "Vanilla";
 // `min` and `max` are lengths in seconds; `max` is null when the longest replay is
@@ -429,10 +432,12 @@ function checklist(id, label, options, selected, change) {
   return `<div class="dropdown" data-dropdown="${id}" data-multi>
     <button type="button" class="dropdown-button" aria-haspopup="menu" aria-expanded="false" aria-labelledby="${id}-label ${id}-value"><span class="dropdown-label" id="${id}-label">${escape(label)}:</span><span id="${id}-value" data-current>${escape(summary(selected, options))}</span>${icons.chevron}</button>
     <div class="dropdown-menu" role="menu" hidden>${options.map(([key, text]) => {
-      const item = (type) => `<button type="button" role="menuitemcheckbox" class="${type}" data-value="${key}" aria-checked="${modeChecked(selected, key)}"${type ? ` aria-label="${escape(key.replace("P", " players"))}"` : ""}><span>${escape(text)}</span>${type ? "" : `<span class="count" data-count="${key}"></span>`}</button>`;
-      if (options !== MODES || !FFA_TYPES.includes(key)) return item("");
-      // The player counts of a free-for-all share one row under FFA.
-      return `${key === FFA_TYPES[0] ? '<div class="ffa-counts" role="group" aria-label="Players in a free-for-all">' : ""}${item("ffa-count")}${key === FFA_TYPES.at(-1) ? "</div>" : ""}`;
+      const item = (type) => `<button type="button" role="menuitemcheckbox" class="${type}" data-value="${key}" aria-checked="${modeChecked(selected, key)}"${type ? ` aria-label="${playersOf(key)} players"` : ""}><span>${escape(text)}</span>${type ? "" : `<span class="count" data-count="${key}"></span>`}</button>`;
+      const group = options === MODES && COUNTED.find(({ types }) => types.includes(key));
+      if (!group) return item("");
+      // The player counts of FFA and King of the Hill share a block under their option.
+      const { label: name, types } = group;
+      return `${key === types[0] ? `<div class="ffa-counts${types.length > 8 ? " is-wide" : ""}" role="group" aria-label="Players in ${name === "FFA" ? "a free-for-all" : name}">` : ""}${item("ffa-count")}${key === types.at(-1) ? "</div>" : ""}`;
     }).join("")}</div></div>`;
 }
 
@@ -725,7 +730,7 @@ function filtersChanged(key) {
 }
 function toggleFilter(key, group, value, on) {
   const chosen = lists[key].state[group];
-  for (const item of group === "modes" && value === "FFA" ? FFA_TYPES : [value]) {
+  for (const item of (group === "modes" && countedGroup(value)?.types) || [value]) {
     if (on) chosen.add(item);
     else chosen.delete(item);
   }
@@ -788,7 +793,7 @@ function wireFilters(key) {
 }
 /// How many replays each option would show, given the other filters.
 function showCounts(key, counts) {
-  if (counts.modes) counts.modes = { ...counts.modes, FFA: FFA_TYPES.reduce((sum, type) => sum + (counts.modes[type] ?? 0), 0) };
+  if (counts.modes) counts.modes = { ...counts.modes, ...Object.fromEntries(COUNTED.map(({ label, types }) => [label, types.reduce((sum, type) => sum + (counts.modes[type] ?? 0), 0)])) };
   for (const [group, values] of Object.entries(counts))
     for (const element of site.querySelectorAll(`[data-dropdown="${key}-${group}"] [data-count]`))
       element.textContent = String(values[element.dataset.count] ?? 0);
@@ -982,7 +987,7 @@ async function renderMine() {
   let list = await listReplays().catch(() => []);
   // Refresh old map metadata, recheck early 1.5.2 imports classified by team size, and
   // read the length of 1.5.3 replays added before the site knew their format.
-  const older = list.filter((r) => !("mapKey" in r) || !("kind" in r) || (r.version === "1.5.2" && !r.blitzChecked) || needsEventRefresh(r));
+  const older = list.filter((r) => !("mapKey" in r) || !("kind" in r) || (r.version === "1.5.2" && !r.blitzChecked) || needsEventRefresh(r) || needsHillCheck(r));
   if (older.length) {
     const refreshed = await Promise.all(older.map((r) => refreshDetails(r).catch(() => r)));
     list = list.filter((r) => !older.includes(r)).concat(refreshed);

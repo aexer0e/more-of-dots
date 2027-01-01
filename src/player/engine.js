@@ -8,6 +8,7 @@ import {
   displayOptions,
   iconFor,
   drawBars,
+  drawHill,
   drawProduction,
   drawStats,
   drawTerritoryLabels,
@@ -374,11 +375,13 @@ export async function paint(index) {
     if (dot?.health > 0) drawBars(renderer, dot, player.options);
   if (player.options.flags)
     for (const city of state.core.cities || [])
-      renderer.image(
+      // The hill of King of the Mountain starts in no side's hands.
+      if (colors[city.color]) renderer.image(
         `${colors[city.color]}_flag`,
         flagPosition(city.position),
         flagSize,
       );
+  if (player.options.stats) drawHill(renderer, state, player.mapSize);
   if (player.options.icons)
     for (const dot of state.dots) {
       const icon = iconFor(dot);

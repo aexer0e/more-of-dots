@@ -2,6 +2,7 @@
 
 use crate::contours;
 use crate::geom::{trunc_i32, Vec2};
+use crate::hill::{Score, NEUTRAL};
 use crate::replay::Unit;
 use std::sync::OnceLock;
 
@@ -100,12 +101,16 @@ pub struct Territory {
     pub width: usize,
     pub height: usize,
     side_count: usize,
+    /// The points of the match's objectives (King of the Mountain).
+    pub score: Score,
     /// The grid, x-major. Replaced only when it changes; `version` counts replacements.
     pub regions: Option<Vec<u8>>,
     pub version: u64,
     pub city_colors: Vec<usize>,
     /// Units that influenced the latest update, by unit id.
     pub influence_units: Vec<bool>,
+    /// The influence sums per side; when a city starts neutral, one more for neutral
+    /// cities, after the sides (`layer`).
     influence: Vec<Vec<f32>>,
     /// Each side's sum of its cities' terms alone, in city order: a cell no unit of
     /// the side reaches has exactly this sum.
@@ -132,6 +137,8 @@ pub struct Territory {
     pub placed: Vec<bool>,
     /// The city colors an outline writer was last given (`output::territory_state`).
     pub colors_sent: Option<Vec<usize>>,
+    /// The frame the objectives an outline writer was last given changed at.
+    pub score_sent: Option<u32>,
     /// Each side's cells per column and per row, for the box around them.
     column_counts: Vec<Vec<u32>>,
     row_counts: Vec<Vec<u32>>,
@@ -212,16 +219,18 @@ impl Territory {
     /// `new` with the city colors given.
     pub fn with_city_colors(map_width: usize, map_height: usize, side_count: usize, city_colors: Vec<usize>) -> Territory {
         let (width, height) = (map_width / 10, map_height / 10);
+        let layers = side_count + city_colors.contains(&NEUTRAL) as usize;
         Territory {
             width,
             height,
             side_count,
+            score: Score::default(),
             regions: None,
             version: 0,
             city_colors,
             influence_units: Vec::new(),
-            influence: vec![vec![0f32; width * height]; side_count],
-            city_only: vec![vec![0f32; width * height]; side_count],
+            influence: vec![vec![0f32; width * height]; layers],
+            city_only: vec![vec![0f32; width * height]; layers],
             reached: Spans::default(),
             by_side: Vec::new(),
             side_spans: Vec::new(),
@@ -234,6 +243,7 @@ impl Territory {
             defer_labels: false,
             placed: Vec::new(),
             colors_sent: None,
+            score_sent: None,
             column_counts: vec![vec![0; width]; side_count],
             segments: vec![vec![Vec::new(); width + 1]; side_count],
             segments_stale: vec![vec![true; width + 1]; side_count],
@@ -253,6 +263,11 @@ impl Territory {
         }
     }
 
+    /// Which influence sum a color adds to.
+    fn layer(&self, color: usize) -> usize {
+        if color == NEUTRAL { self.side_count } else { color }
+    }
+
     pub fn update(&mut self, influence_units: Vec<bool>, units: &[Unit], cities: &[Vec2]) {
         let mut cells = std::mem::take(&mut self.next_cells);
         unit_cells(&influence_units, units, &mut cells);
@@ -266,6 +281,11 @@ impl Territory {
 
     /// `update` from the units' cells (`unit_cells`), as another thread can do it.
     pub fn update_cells(&mut self, influence_units: Vec<bool>, cells: Vec<(usize, Cell)>, cities: &[Vec2]) {
+        self.spread(influence_units, cells, cities);
+        self.score.advance(&self.city_colors);
+    }
+
+    fn spread(&mut self, influence_units: Vec<bool>, cells: Vec<(usize, Cell)>, cities: &[Vec2]) {
         self.influence_units = influence_units;
         let (w, h) = (self.width, self.height);
         // Repeating an update with the same inputs (the influencing units' sides and
@@ -285,7 +305,7 @@ impl Territory {
             // cities changed.
             let (spans, side_spans) = (&mut self.spans, &mut self.side_spans);
             spans.begin(w);
-            side_spans.resize_with(self.side_count, Spans::default);
+            side_spans.resize_with(self.influence.len(), Spans::default);
             for side_span in side_spans.iter_mut() {
                 side_span.begin(w);
             }
@@ -324,8 +344,9 @@ impl Territory {
                     let (cx, cy) = (trunc_i32(cities[city].x / 10.0), trunc_i32(cities[city].y / 10.0));
                     spans.add(w, h, cx, cy, CITY_RADIUS);
                     for side in [before, color] {
-                        if side < self.side_count {
-                            side_spans[side].add(w, h, cx, cy, CITY_RADIUS);
+                        let layer = if side == NEUTRAL { self.side_count } else { side };
+                        if layer < side_spans.len() {
+                            side_spans[layer].add(w, h, cx, cy, CITY_RADIUS);
                         }
                     }
                     recolored.push((city, before, color));
@@ -356,16 +377,17 @@ impl Territory {
     /// The whole grid, from every unit and city.
     fn full_update(&mut self, cells: &[(usize, Cell)], cities: &[Vec2]) {
         let (w, h) = (self.width, self.height);
-        for side in 0..self.side_count {
+        let layers: Vec<usize> = self.city_colors.iter().map(|&color| self.layer(color)).collect();
+        for side in 0..self.influence.len() {
             let grid = &mut self.city_only[side];
             grid.fill(0.0);
-            for (city, &color) in self.city_colors.iter().enumerate() {
+            for (city, &color) in layers.iter().enumerate() {
                 if color == side {
                     add(grid, w, h, trunc_i32(cities[city].x / 10.0), trunc_i32(cities[city].y / 10.0), city_kernel(), CITY_RADIUS);
                 }
             }
         }
-        for side in 0..self.side_count {
+        for side in 0..self.influence.len() {
             let grid = &mut self.influence[side];
             grid.fill(0.0);
             for &(_, (owner, cx, cy)) in cells {
@@ -373,13 +395,13 @@ impl Territory {
                     add(grid, w, h, cx, cy, dot_kernel(), DOT_RADIUS);
                 }
             }
-            for (city, &color) in self.city_colors.iter().enumerate() {
+            for (city, &color) in layers.iter().enumerate() {
                 if color == side {
                     add(grid, w, h, trunc_i32(cities[city].x / 10.0), trunc_i32(cities[city].y / 10.0), city_kernel(), CITY_RADIUS);
                 }
             }
         }
-        let next: Vec<u8> = (0..w * h).map(|i| owner_of(&self.influence, i, u8::MAX)).collect();
+        let next: Vec<u8> = (0..w * h).map(|i| owner_of(&self.influence, self.side_count, i)).collect();
         for counts in self.column_counts.iter_mut().chain(self.row_counts.iter_mut()) {
             counts.fill(0);
         }
@@ -415,7 +437,8 @@ impl Territory {
         }
         windows.finish();
         let (low, high) = (windows.low as i32, windows.high as i32);
-        let mut sides: Vec<usize> = recolored.iter().flat_map(|&(_, a, b)| [a, b]).filter(|&side| side < self.side_count).collect();
+        let mut sides: Vec<usize> = recolored.iter().flat_map(|&(_, a, b)| [self.layer(a), self.layer(b)]).filter(|&side| side < self.influence.len()).collect();
+        let layers: Vec<usize> = self.city_colors.iter().map(|&color| self.layer(color)).collect();
         sides.sort_unstable();
         sides.dedup();
         for side in sides {
@@ -423,7 +446,7 @@ impl Territory {
             for &(x, top, length) in &windows.runs {
                 grid[x as usize * h + top as usize..][..length as usize].fill(0.0);
             }
-            for (city, &color) in self.city_colors.iter().enumerate() {
+            for (city, &color) in layers.iter().enumerate() {
                 if color == side {
                     let (cx, cy) = (trunc_i32(cities[city].x / 10.0), trunc_i32(cities[city].y / 10.0));
                     if cx + CITY_RADIUS >= low && cx - CITY_RADIUS <= high {
@@ -437,14 +460,15 @@ impl Territory {
     /// Sums the cells of `spans.runs` again and takes their owners.
     fn sum_runs(&mut self, cells: &[(usize, Cell)], cities: &[Vec2]) {
         let h = self.height;
+        let layers: Vec<usize> = self.city_colors.iter().map(|&color| self.layer(color)).collect();
         // Each side's units, in id order.
         let by_side = &mut self.by_side;
-        by_side.resize_with(self.side_count, Vec::new);
+        by_side.resize_with(self.influence.len(), Vec::new);
         by_side.iter_mut().for_each(Vec::clear);
         for &(_, (owner, cx, cy)) in cells {
             by_side[owner].push((cx, cy));
         }
-        for side in 0..self.side_count {
+        for side in 0..self.influence.len() {
             let spans = &self.side_spans[side];
             if spans.runs.is_empty() {
                 continue;
@@ -485,7 +509,7 @@ impl Territory {
                 continue;
             }
             let (low, high) = (reached.low as i32, reached.high as i32);
-            for (city, &color) in self.city_colors.iter().enumerate() {
+            for (city, &color) in layers.iter().enumerate() {
                 if color == side {
                     let (cx, cy) = (trunc_i32(cities[city].x / 10.0), trunc_i32(cities[city].y / 10.0));
                     if cx + CITY_RADIUS >= low && cx - CITY_RADIUS <= high {
@@ -498,16 +522,31 @@ impl Territory {
         let regions = self.regions.as_mut().unwrap();
         let mut changed = false;
         let (best, owners) = (&mut self.owner_best, &mut self.owner_sides);
+        // With a neutral city, a cell may belong to no side, and stays so like any other.
+        let neutral = self.influence.len() > self.side_count;
         for &(x, top, length) in &spans.runs {
             let start = x as usize * h + top as usize;
             let end = start + length as usize;
             // `owner_of` for the whole run, a side at a time: the same comparisons
             // in the same side order.
             best.clear();
-            best.extend_from_slice(&self.influence[0][start..end]);
             owners.clear();
-            owners.resize(length as usize, 0);
-            for (side, grid) in self.influence.iter().enumerate().skip(1) {
+            if neutral {
+                best.extend_from_slice(&self.influence[self.side_count][start..end]);
+                owners.resize(length as usize, NEUTRAL as u8);
+                for (side, grid) in self.influence[..self.side_count].iter().enumerate() {
+                    for ((value, best), owner) in grid[start..end].iter().zip(best.iter_mut()).zip(owners.iter_mut()) {
+                        if *value >= *best && *value > 0.0 {
+                            *best = *value;
+                            *owner = side as u8;
+                        }
+                    }
+                }
+            } else {
+                best.extend_from_slice(&self.influence[0][start..end]);
+                owners.resize(length as usize, 0);
+            }
+            for (side, grid) in self.influence.iter().enumerate().skip(if neutral { usize::MAX } else { 1 }) {
                 for ((value, best), owner) in grid[start..end].iter().zip(best.iter_mut()).zip(owners.iter_mut()) {
                     if *value >= *best {
                         *best = *value;
@@ -517,7 +556,7 @@ impl Territory {
             }
             for i in start..end {
                 let (k, old) = (i - start, regions[i]);
-                let new = if old != u8::MAX && owners[k] != old && best[k] < 1e-5f32 { old } else { owners[k] };
+                let new = if (neutral || old != u8::MAX) && owners[k] != old && best[k] < 1e-5f32 { old } else { owners[k] };
                 if old != new {
                     regions[i] = new;
                     changed = true;
@@ -778,9 +817,20 @@ impl Territory {
     }
 }
 
-/// The stable side-order argmax. A changed cell keeps its old owner (`previous`,
-/// or none on the first update) while every influence is below 1e-5.
-fn owner_of(influence: &[Vec<f32>], i: usize, previous: u8) -> u8 {
+/// The stable side-order argmax, for the first update; later ones (`sum_runs`) keep a
+/// cell's old owner while every influence is below 1e-5. With a neutral city (a sum
+/// after the sides'), a cell where it is the strongest, or that nothing reaches, is
+/// `NEUTRAL`; a side wins a tie.
+fn owner_of(influence: &[Vec<f32>], sides: usize, i: usize) -> u8 {
+    if influence.len() > sides {
+        let (mut max, mut owner) = (influence[sides][i], NEUTRAL as u8);
+        for (side, grid) in influence[..sides].iter().enumerate() {
+            if grid[i] >= max && grid[i] > 0.0 {
+                (max, owner) = (grid[i], side as u8);
+            }
+        }
+        return owner;
+    }
     let mut max = influence[0][i];
     let mut owner = 0u8;
     for (side, grid) in influence.iter().enumerate().skip(1) {
@@ -789,11 +839,7 @@ fn owner_of(influence: &[Vec<f32>], i: usize, previous: u8) -> u8 {
             owner = side as u8;
         }
     }
-    if previous != u8::MAX && owner != previous && max < 1e-5f32 {
-        previous
-    } else {
-        owner
-    }
+    owner
 }
 
 /// The kernel window around a cell, clipped to the grid: columns, then the first row and row count.

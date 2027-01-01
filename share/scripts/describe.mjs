@@ -30,7 +30,7 @@ for (const { id } of results) {
     continue;
   }
   const c = await columns(await replayText(new Uint8Array(await response.arrayBuffer())));
-  statements.push(`UPDATE replays SET players = ${quote(c.players)}, frames = ${quote(c.frames)}, version = ${quote(c.version)}, mode = ${quote(c.mode)}, custom = ${c.custom}, map = ${quote(c.map)}, map_key = ${quote(c.mapKey)} WHERE id = '${id}';`);
+  statements.push(`UPDATE replays SET players = ${quote(c.players)}, frames = ${quote(c.frames)}, version = ${quote(c.version)}, mode = ${quote(c.mode)}, custom = ${c.custom}, map = ${quote(c.map)}, map_key = ${quote(c.mapKey)}${c.mode.startsWith("KOTH ") ? ", card_version = CASE WHEN mode IS NULL THEN 0 ELSE card_version END, render_after = CASE WHEN mode IS NULL THEN 0 ELSE render_after END" : ""} WHERE id = '${id}';`);
 }
 if (statements.length) {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "describe-")), "describe.sql");

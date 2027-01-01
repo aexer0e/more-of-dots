@@ -69,7 +69,7 @@ export function matchFacts({ players, frames, version, troops, draft, label, mod
     ? groups.map((g) => g.length).join('v')
     : nations
       ? 'Nations'
-      : matchType(layout?.mode, groups.length, Math.max(...groups.map((g) => g.length))).replace(/^(\d+P)$/, '$1 FFA');
+      : matchType(layout?.mode, groups.length, Math.max(...groups.map((g) => g.length))).replace(/^(\d+P)$/, '$1 FFA').replace(/^KOTH 2P$/, 'King of the Hill').replace(/^KOTH (\d+P)$/, '$1 King of the Hill');
   const lines = draft ? teamTroops ?? draftTroops(draft, troops) : troops;
   return {
     groups,
@@ -152,7 +152,7 @@ export function drawMatch(c, image, facts) {
   const classic = groups.length === 2 && people.length === 2;
   const inset = 40,
     white = '#eef4f0';
-  const palette = ['#8cc0ee', '#ff9694', '#d3a6f2', '#f7b47e', '#8ed9a7', '#80d6e8', '#efbbd3', '#e4db89', '#e0ae90', '#d7dfe9'];
+  const palette = ['#8cc0ee', '#ff9694', '#d3a6f2', '#f7b47e', '#8ed9a7', '#80d6e8', '#efbbd3', '#e4db89', '#e0ae90', '#f08cc8'];
   const versionWidth = version ? Math.min(320, Math.ceil(width(version, 32, 500)) + 32) : 0;
   const nameWidth = 1200 - inset * 2 - (versionWidth ? versionWidth + 24 : 0);
   function header() {

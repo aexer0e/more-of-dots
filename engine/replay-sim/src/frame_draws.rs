@@ -431,9 +431,12 @@ impl FrameDraws {
             self.bars(&mut draws, dot);
         }
         if self.layers.contains("flags") {
-            for (city, &color) in cities.iter().zip(&sim.territory.city_colors) {
+            for (city, &color) in cities.iter().zip(&sim.territory.city_colors).filter(|(_, &color)| color != crate::hill::NEUTRAL) {
                 simple_image(&mut draws, &format!("{}_flag", sprite_color(color)), flag_position([city.x, city.y]), FLAG_SIZE);
             }
+        }
+        if self.layers.contains("stats") {
+            hill_time(&mut draws, sim, world_w, world_h);
         }
         if self.layers.contains("icons") {
             for dot in dots.iter().filter(|d| d.health > 0.0) {
@@ -579,6 +582,31 @@ impl FrameDraws {
         }
     }
 }
+
+/// How long the hill's holder has held it, above the hill (drawHill in overlays.js).
+fn hill_time(draws: &mut Vec<Draw>, sim: &Simulator, world_w: f64, world_h: f64) {
+    let score = &sim.territory.score;
+    let (Some(target), points) = (score.target, score.points()) else { return };
+    let clock = |frames: u32| format!("{}:{:02}", frames / 1800, frames / 30 % 60);
+    for (&city, &holder) in score.cities.iter().zip(&score.holders) {
+        let Some(&held) = points.get(holder) else { continue };
+        let at = sim.replay.map.cities[city];
+        draws.push(Draw::Text {
+            name: format!("hill{city}"),
+            text: format!("{} / {}", clock(held.min(target)), clock(target)),
+            position: [at.x / world_w, 1.0 - (at.y - HILL_TIME_Y * world_w / 1920.0) / world_h],
+            color: RGB[holder.min(RGB.len() - 1)],
+            fix: "center".into(),
+            font_size: HILL_TIME_SIZE,
+            outline: 1.5,
+            icon: None,
+        });
+    }
+}
+
+/// The hill's time: how far above the hill, and its size, in 1920 by 1080 pixels.
+const HILL_TIME_Y: f64 = 48.0;
+const HILL_TIME_SIZE: i32 = 32;
 
 fn production(draws: &mut Vec<Draw>, sim: &Simulator) {
     let cities: Vec<[f64; 2]> = sim.replay.map.cities.iter().map(|c| [c.x, c.y]).collect();

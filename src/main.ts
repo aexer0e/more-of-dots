@@ -17,7 +17,7 @@ import { cached, leaderboardRankIndex, retrieve, type Snapshot } from "./leaderb
 import MapEditorApp from "./map-editor/App";
 import "./styles.css";
 import "./replays/styles.css";
-import { FFA_TYPES, MODE_GROUPS, REPLAY_VARIANTS, matchType, sourceLabel, sourceOfEvent, modeSummary, matchesReplay, matchupTitle, replaySuggestions, toggleMatchType, type PlayerSuggestion, type ReplayVariant, type ReplayFilterRecord, type ReplayFilters, type ReplaySuggestion } from "./replays/filters";
+import { MODE_GROUPS, REPLAY_VARIANTS, matchType, sourceLabel, sourceOfEvent, modeSummary, matchesReplay, matchupTitle, playersOf, replaySuggestions, toggleMatchType, typeName, type PlayerSuggestion, type ReplayVariant, type ReplayFilterRecord, type ReplayFilters, type ReplaySuggestion } from "./replays/filters";
 import { parseTroopStore, troopLinesMarkup, type TroopSides } from "./replays/troop-lines";
 import { VirtualGrid } from "./replays/virtual-grid";
 
@@ -588,11 +588,14 @@ function replayMatchType(replay: ReplayBrowserItem): string {
   return matchType(replay.mode, new Set(replay.players.map((player) => player.teamIndex)).size, replay.teamSize ?? 1);
 }
 
+/** The formats of one of the Mode menu's rows, by its label. */
+const groupTypes = (label: string | undefined) => MODE_GROUPS.find(group => group.label === label)?.types ?? [];
+
 function modeFilterSummary(): string {
   return `Mode: ${modeSummary(browserSelectedTypes)}`;
 }
 
-/** The Mode menu: one row per format, the free-for-alls as one row with a choice of player counts. */
+/** The Mode menu: one row per format, with FFA and King of the Hill as rows with a choice of player counts. */
 function modeFilterMenu(disabled: boolean): string {
   const off = disabled ? "disabled" : "";
   return MODE_GROUPS.map(group => {
@@ -601,8 +604,8 @@ function modeFilterMenu(disabled: boolean): string {
       return `<label><input class="type-filter" type="checkbox" value="${escapeHtml(type)}" ${browserSelectedTypes.has(type) ? "checked" : ""} ${off}><span>${escapeHtml(group.label)}</span><span class="filter-count" data-mode-count="${escapeHtml(type)}"></span></label>`;
     }
     const all = group.types.every(type => browserSelectedTypes.has(type));
-    const counts = group.types.map(type => `<label class="ffa-count" title="${escapeHtml(type.replace("P", " players"))}"><input class="type-filter" type="checkbox" value="${escapeHtml(type)}" ${browserSelectedTypes.has(type) ? "checked" : ""} ${off}><span>${escapeHtml(type.replace("P", ""))}</span></label>`).join("");
-    return `<label><input class="ffa-filter" type="checkbox" ${all ? "checked" : ""} ${off}><span>${escapeHtml(group.label)}</span><span class="filter-count" data-mode-group-count="${escapeHtml(group.label)}"></span></label><div class="ffa-counts" role="group" aria-label="Players in a free-for-all">${counts}</div>`;
+    const counts = group.types.map(type => `<label class="ffa-count" title="${playersOf(type)} players"><input class="type-filter" type="checkbox" value="${escapeHtml(type)}" ${browserSelectedTypes.has(type) ? "checked" : ""} ${off}><span>${playersOf(type)}</span></label>`).join("");
+    return `<label><input class="ffa-filter" type="checkbox" value="${escapeHtml(group.label)}" ${all ? "checked" : ""} ${off}><span>${escapeHtml(group.label)}</span><span class="filter-count" data-mode-group-count="${escapeHtml(group.label)}"></span></label><div class="ffa-counts${group.types.length > 8 ? " is-wide" : ""}" role="group" aria-label="Players in ${group.label === "FFA" ? "a free-for-all" : escapeHtml(group.label)}">${counts}</div>`;
   }).join("");
 }
 
@@ -1136,11 +1139,12 @@ function updateBrowserFilterUi() {
   }
   document.querySelectorAll<HTMLElement>("[data-mode-count]").forEach(element => setText(element, String(modeCounts.get(element.dataset.modeCount ?? "") ?? 0)));
   document.querySelectorAll<HTMLElement>("[data-variant-count]").forEach(element => setText(element, String(variantCounts.get(element.dataset.variantCount ?? "") ?? 0)));
-  document.querySelectorAll<HTMLElement>("[data-mode-group-count]").forEach(element => setText(element, String(FFA_TYPES.reduce((sum, type) => sum + (modeCounts.get(type) ?? 0), 0))));
+  document.querySelectorAll<HTMLElement>("[data-mode-group-count]").forEach(element => setText(element, String(groupTypes(element.dataset.modeGroupCount).reduce((sum, type) => sum + (modeCounts.get(type) ?? 0), 0))));
   document.querySelectorAll<HTMLInputElement>(".ffa-filter").forEach(input => {
-    const chosen = FFA_TYPES.filter(type => browserSelectedTypes.has(type)).length;
-    input.checked = chosen === FFA_TYPES.length;
-    input.indeterminate = chosen > 0 && chosen < FFA_TYPES.length;
+    const types = groupTypes(input.value);
+    const chosen = types.filter(type => browserSelectedTypes.has(type)).length;
+    input.checked = chosen === types.length;
+    input.indeterminate = chosen > 0 && chosen < types.length;
   });
   setText(document.querySelector("#modeFilterSummary"), modeFilterSummary());
   setText(document.querySelector("#variantFilterSummary"), filterSummary("Map", REPLAY_VARIANTS.filter(variant => browserMapSources.has(variant.value)).map(variant => variant.label), REPLAY_VARIANTS.length));
@@ -1279,7 +1283,7 @@ function renderReplayCard(replay: ReplayBrowserItem, replayIndex: number): strin
       <div class="replay-labels">
         ${mapButton}
         <div class="replay-label length">${escapeHtml(replay.length || formatDurationSeconds(replay.durationSeconds))}</div>
-        <button type="button" class="replay-label replay-filter-label match-type" data-filter-kind="mode" data-filter-value="${escapeHtml(matchType)}" aria-label="Filter by mode ${escapeHtml(matchType)}" aria-pressed="${browserSelectedTypes.size === 1 && browserSelectedTypes.has(matchType)}"><span>${escapeHtml(matchType)}</span></button>
+        <button type="button" class="replay-label replay-filter-label match-type" data-filter-kind="mode" data-filter-value="${escapeHtml(matchType)}" aria-label="Filter by mode ${escapeHtml(typeName(matchType))}" title="${escapeHtml(typeName(matchType))}" aria-pressed="${browserSelectedTypes.size === 1 && browserSelectedTypes.has(matchType)}"><span>${escapeHtml(matchType)}</span></button>
       </div>
       <div class="replay-score-label">${scoreDeltaLabel}</div>
       ${renderReplayCardActions(replay, label, replayIndex)}
@@ -1374,7 +1378,7 @@ function syncBrowserControls() {
   updateBrowserClearButton();
   const toggle = document.querySelector<HTMLInputElement>("#matchModeToggle");
   if (toggle) toggle.disabled = !hasReplays;
-  document.querySelectorAll<HTMLInputElement>(".type-filter, .source-filter, #durationMin, #durationMax").forEach((input) => {
+  document.querySelectorAll<HTMLInputElement>(".type-filter, .ffa-filter, .source-filter, #durationMin, #durationMax").forEach((input) => {
     input.disabled = !hasReplays;
   });
   document.querySelectorAll<HTMLElement>(".filter-dropdown").forEach((dropdown) => {
@@ -2242,7 +2246,7 @@ function bindBrowserEvents() {
   });
   document.querySelectorAll<HTMLInputElement>(".ffa-filter").forEach(input => {
     input.addEventListener("change", () => {
-      for (const type of FFA_TYPES) {
+      for (const type of groupTypes(input.value)) {
         if (input.checked) browserSelectedTypes.add(type);
         else browserSelectedTypes.delete(type);
       }

@@ -5,7 +5,7 @@ import { SIDE_RGB } from "../src/shared/sides.js";
 import { lobbyRows } from "../src/site/drafting/lobby.js";
 import { standings, draftMode, canRecord, territoryCentres, placeMapLabels } from "../src/site/drafting/stats.js";
 
-test("lobby uses dot colour, keeps only the first grey and ignores a stray dot", () => {
+test("lobby uses dot colour, keeps only the first magenta and ignores a stray dot", () => {
   const width = 320, height = 240;
   const data = new Uint8ClampedArray(width * height * 4).fill(255);
   function dot(x, y, side) {

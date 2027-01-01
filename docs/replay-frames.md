@@ -80,7 +80,7 @@ Health and contour points keep full precision: health picks a unit's sprite at e
 
 The complete frame of a chunk lists the deaths of the last 100 frames. Later frames list only new deaths. The player draws a death for 75 frames.
 
-The core JSON holds `economy.fields` (`zrtyz`, `zasdxz`, `industrial_zone`, `city_enc`), `troop_casualties`, `strength`, `capitals`, `city_colors` and `centres`, each side's label point in world pixels or null. City positions come from the static record. Labels are placed every 30 territory updates (a second) for the sides whose cells changed since; the game places them as its territory changes.
+The core JSON holds `economy.fields` (`zrtyz`, `zasdxz`, `industrial_zone`, `city_enc`), `troop_casualties`, `strength`, `capitals`, `city_colors` (-1 for a city no side holds) and `centres`, each side's label point in world pixels or null. King of the Mountain games add `hill`: the objectives' `cities`, the `target` in points, their `holders`, and each side's points `before` frame `since`. A side's points at a later frame are its points before, plus one per frame since and hill held, so the core changes only when a hill does. City positions come from the static record. Labels are placed every 30 territory updates (a second) for the sides whose cells changed since; the game places them as its territory changes.
 
 `decodeChunk` in `src/player/frames.js` rebuilds the same state records as the JSONL output, limited to the fields the player draws.
 

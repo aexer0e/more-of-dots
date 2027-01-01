@@ -2,8 +2,12 @@ import { MAX_SIDES } from "../shared/sides.js";
 
 /** Free-for-all formats, by number of players: "3P" to "10P". */
 export const FFA_TYPES = Array.from({ length: MAX_SIDES - 2 }, (_, i) => `${i + 3}P`);
+/** King of the Hill formats, by number of sides: "KOTH 2P" to "KOTH 10P". The game saves
+ * the mode as "king_of_the_mountain" and plays it with any number of sides. */
+export const HILL_MODE = "king_of_the_mountain";
+export const HILL_TYPES = Array.from({ length: MAX_SIDES - 1 }, (_, i) => `KOTH ${i + 2}P`);
 // Match formats in the game's mode menu, in its order.
-export const MATCH_TYPES = ["1v1", "2v2", ...FFA_TYPES, "Blitz", "Experiment", "Avalanche"];
+export const MATCH_TYPES = ["1v1", "2v2", ...FFA_TYPES, ...HILL_TYPES, "Blitz", "Experiment", "Avalanche"];
 const GAME_MODES: Record<string, string> = { "1v1": "1v1", "2v2": "2v2", blitz: "Blitz", experiment: "Experiment", avalanche: "Avalanche" };
 /** The match format: the replay's own mode or, for free-for-all lobbies and older
  * replays, its number of sides and players per side. Games on maps with more than two
@@ -11,6 +15,7 @@ const GAME_MODES: Record<string, string> = { "1v1": "1v1", "2v2": "2v2", blitz: 
  * A free-for-all is named by its number of sides ("v3" and "v4" are older saved modes).
  * share/src/replay.js does the same. */
 export function matchType(mode: string | null | undefined, sides: number, teamSize: number): string {
+  if (mode === HILL_MODE) return `KOTH ${Math.min(Math.max(sides, 2), MAX_SIDES)}P`;
   const twoSided = mode === "1v1" || mode === "2v2";
   if (mode && Object.hasOwn(GAME_MODES, mode) && !(twoSided && sides > 2)) return GAME_MODES[mode];
   const saved = /^v(\d+)$/.exec(mode ?? "");
@@ -18,8 +23,10 @@ export function matchType(mode: string | null | undefined, sides: number, teamSi
   if (count <= 2) return teamSize > 1 ? "2v2" : "1v1";
   return `${Math.min(count, MAX_SIDES)}P`;
 }
-/** Free-for-all formats count as one mode, FFA, whose player counts are chosen apart. */
-export const isFfaType = (type: string) => FFA_TYPES.includes(type);
+/** The number of players in a format that is chosen by it: 8 for "8P" and "KOTH 8P". */
+export const playersOf = (type: string) => Number(/(\d+)P$/.exec(type)?.[1]);
+/** A format written out: "King of the Hill 8P" for "KOTH 8P", any other as it is. */
+export const typeName = (type: string) => type.replace(/^KOTH /, "King of the Hill ");
 /** Whether a filter selection lets a value through: nothing chosen, or every value
  * chosen, means no filter. The Mode and Map menus open with nothing checked. */
 export const allows = <T>(selected: Set<T>, value: T) => selected.size === 0 || selected.has(value);
@@ -31,24 +38,26 @@ export function modeSummary(selected: Set<string>): string {
   const labels = modeLabels(selected);
   return labels.length <= 2 ? labels.join(", ") : `${labels.length} modes`;
 }
-/** The Mode filter's groups: every format, with the free-for-alls as one entry. */
+/** The Mode filter's groups: every format, with the free-for-alls as one entry and King
+ * of the Hill as another, whose player counts are chosen apart. */
 export const MODE_GROUPS: { label: string; types: string[] }[] = [
   { label: "1v1", types: ["1v1"] },
   { label: "2v2", types: ["2v2"] },
   { label: "FFA", types: FFA_TYPES },
+  { label: "King of the Hill", types: HILL_TYPES },
   { label: "Blitz", types: ["Blitz"] },
   { label: "Experiment", types: ["Experiment"] },
   { label: "Avalanche", types: ["Avalanche"] },
 ];
-/** The labels of a mode selection: FFA counts are folded into "FFA", "FFA 3P-4P" or "FFA 6P". */
+/** The labels of a mode selection: player counts are folded into "FFA", "FFA 3P-4P" or "King of the Hill 6P". */
 export function modeLabels(selected: Set<string>): string[] {
   return MODE_GROUPS.flatMap((group) => {
     const chosen = group.types.filter((type) => selected.has(type));
     if (!chosen.length) return [];
-    if (group.label !== "FFA" || chosen.length === group.types.length) return [group.label];
-    const counts = chosen.map((type) => parseInt(type, 10));
+    if (chosen.length === group.types.length) return [group.label];
+    const counts = chosen.map(playersOf);
     const contiguous = counts.every((n, i) => i === 0 || n === counts[i - 1] + 1);
-    return [chosen.length === 1 ? `FFA ${chosen[0]}` : contiguous ? `FFA ${chosen[0]}-${chosen[chosen.length - 1]}` : `FFA ${counts.join(", ")}P`];
+    return [`${group.label} ${chosen.length === 1 ? `${counts[0]}P` : contiguous ? `${counts[0]}P-${counts[counts.length - 1]}P` : `${counts.join(", ")}P`}`];
   });
 }
 export type MapSource = "vanilla" | "custom" | "nations";

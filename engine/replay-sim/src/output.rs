@@ -1,6 +1,7 @@
 //! The JSONL state records and the compact playback chunks (docs/replay-frames.md).
 
 use crate::geom::Vec2;
+use crate::hill::{Score, NEUTRAL};
 use crate::replay::UnitType;
 use crate::sim::{RunOptions, Simulator};
 use crate::territory::Polygons;
@@ -81,6 +82,41 @@ fn integers<T: std::fmt::Display>(out: &mut String, values: impl IntoIterator<It
     list(out, values, |out, v| {
         let _ = write!(out, "{v}");
     });
+}
+
+/// City colors, with -1 for a neutral city, as the game numbers them.
+fn colors_json(out: &mut String, colors: &[usize]) {
+    integers(out, colors.iter().map(|&color| color_number(color)));
+}
+
+fn color_number(color: usize) -> i64 {
+    if color == NEUTRAL { -1 } else { color as i64 }
+}
+
+/// The objectives as the last member of a core, or nothing in a match without them:
+/// a side's points at a frame are its points `before`, plus one for each frame after
+/// `since` and each objective it holds. Written only when a holder changes, this stays
+/// small in playback chunks.
+fn hill_json(score: &Score) -> String {
+    let mut out = String::new();
+    if score.cities.is_empty() {
+        return out;
+    }
+    out.push_str(",\"hill\":{\"cities\":");
+    integers(&mut out, &score.cities);
+    out.push_str(",\"target\":");
+    match score.target {
+        Some(target) => {
+            let _ = write!(out, "{target}");
+        }
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"holders\":");
+    colors_json(&mut out, &score.holders);
+    let _ = write!(out, ",\"since\":{},\"before\":", score.since);
+    integers(&mut out, &score.before);
+    out.push('}');
+    out
 }
 
 fn polygons_json(out: &mut String, contours: &[Polygons]) {
@@ -233,10 +269,11 @@ impl Writer {
         list(out, sim.replay.map.cities.iter().zip(&sim.territory.city_colors), |out, (city, color)| {
             out.push_str("{\"position\":");
             vec(out, *city);
-            let _ = write!(out, ",\"color\":{color},\"flag_offset\":[9,-13]}}");
+            let _ = write!(out, ",\"color\":{},\"flag_offset\":[9,-13]}}", color_number(*color));
         });
         out.push_str(",\"centres\":");
         centres_json(sim, out);
+        out.push_str(&hill_json(&sim.territory.score));
         out.push_str(",\"alive_dots\":");
         integers(out, sim.replay.units.iter().filter(|u| u.alive()).map(|u| u.id));
         out.push('}');
@@ -663,9 +700,10 @@ fn write_frame(sim: &mut Simulator, chunk: &mut ChunkBuilder, frame: i32) {
     chunk.frames = w;
     let contours = sim.territory.regions.as_ref().map(|_| sim.territory.version);
     let mut core = cached_head(sim, chunk).to_owned();
-    integers(&mut core, &sim.territory.city_colors);
+    colors_json(&mut core, &sim.territory.city_colors);
     core.push_str(",\"centres\":");
     centres_json(sim, &mut core);
+    core.push_str(&hill_json(&sim.territory.score));
     core.push('}');
     let contours_changed = key || chunk.contours != Some(contours);
     let core_changed = key || core != chunk.core;
@@ -744,6 +782,8 @@ struct TerritoryState {
     version: Option<u64>,
     /// The city colors as JSON, or None when they are the ones sent before.
     city_colors: Option<String>,
+    /// The objectives as JSON (`hill_json`), or None when they are as sent before.
+    hill: Option<String>,
     labels: Labels,
 }
 
@@ -765,11 +805,15 @@ fn territory_state(territory: &mut Territory, tick: i32) -> TerritoryState {
     let city_colors = (territory.colors_sent.as_ref() != Some(&territory.city_colors)).then(|| {
         territory.colors_sent = Some(territory.city_colors.clone());
         let mut text = String::new();
-        integers(&mut text, &territory.city_colors);
+        colors_json(&mut text, &territory.city_colors);
         text
     });
+    let hill = (territory.score_sent != Some(territory.score.since)).then(|| {
+        territory.score_sent = Some(territory.score.since);
+        hill_json(&territory.score)
+    });
     let labels = if territory.defer_labels { Labels::Place(std::mem::take(&mut territory.placed)) } else { Labels::Text(centres_text(&territory.centres)) };
-    TerritoryState { tick, changes, version: territory.regions.as_ref().map(|_| territory.version), city_colors, labels }
+    TerritoryState { tick, changes, version: territory.regions.as_ref().map(|_| territory.version), city_colors, hill, labels }
 }
 
 /// Label cells as the label points of `centres_json`.
@@ -970,6 +1014,12 @@ impl<S: FnMut(&[u8]), A: FnMut(&[u8]) -> Vec<u8>> HostedTerritory<S, A> {
             batch.u32(color as u32);
         }
         batch.u8(sim.territory.cell_groups as u8);
+        let score = &sim.territory.score;
+        batch.u32(score.target.unwrap_or(0));
+        batch.u32(score.cities.len() as u32);
+        for &city in &score.cities {
+            batch.u32(city as u32);
+        }
         HostedTerritory { batch, send, ask, influence: Vec::new(), cells: Vec::new() }
     }
 }
@@ -1106,9 +1156,12 @@ impl TerritoryHost {
                     // As `write_chunks_threaded` sets up its territory thread.
                     let mut territory = Territory::with_city_colors(width, height, sides, colors);
                     territory.cell_groups = take.u8()? != 0;
+                    let target = Some(take.u32()?).filter(|&target| target > 0);
+                    let objectives = (0..take.u32()?).map(|_| take.u32().map(|c| c as usize)).collect::<io::Result<Vec<usize>>>()?;
+                    territory.score = Score::new(objectives, target, &territory.city_colors, sides);
                     territory.record_changes = true;
                     territory.reset = territory.regions.is_some();
-                    territory.colors_sent = None;
+                    (territory.colors_sent, territory.score_sent) = (None, None);
                     let initial = territory_state(&mut territory, -1);
                     states.u8(SPLIT_START);
                     states.u32(territory.width as u32);
@@ -1223,12 +1276,14 @@ fn put_state(w: &mut Vec<u8>, state: &TerritoryState) {
         }
         None => w.u8(0),
     }
-    match &state.city_colors {
-        Some(text) => {
-            w.u8(1);
-            put_bytes(w, text.as_bytes());
+    for text in [&state.city_colors, &state.hill] {
+        match text {
+            Some(text) => {
+                w.u8(1);
+                put_bytes(w, text.as_bytes());
+            }
+            None => w.u8(0),
         }
-        None => w.u8(0),
     }
     match &state.labels {
         Labels::Text(text) => {
@@ -1296,11 +1351,12 @@ impl<'a> Take<'a> {
         };
         let version = if self.u8()? == 1 { Some(self.u64()?) } else { None };
         let city_colors = if self.u8()? == 1 { Some(self.text()?) } else { None };
+        let hill = if self.u8()? == 1 { Some(self.text()?) } else { None };
         let labels = match self.u8()? {
             0 => Labels::Text(self.text()?),
             _ => Labels::Place(self.block()?.iter().map(|&b| b == 1).collect()),
         };
-        Ok(TerritoryState { tick, changes, version, city_colors, labels })
+        Ok(TerritoryState { tick, changes, version, city_colors, hill, labels })
     }
     fn centres(&mut self) -> io::Result<Vec<Option<(usize, usize)>>> {
         let count = self.u8()? as usize;
@@ -1431,6 +1487,7 @@ struct Finisher {
     centres: Vec<Option<(usize, usize)>>,
     centres_text: String,
     city_colors: String,
+    hill: String,
     scratch: crate::territory::CentreScratch,
     last_outline: Option<Option<u64>>,
     last_core: String,
@@ -1443,8 +1500,9 @@ impl Finisher {
         let centres_text = centres_text(&centres);
         let mut finisher = Finisher {
             outlines: OutlineWriter::new(width, height, sides),
-            state: TerritoryState { tick: initial.tick, changes: GridChanges::Cells(Vec::new()), version: None, city_colors: None, labels: Labels::Place(Vec::new()) },
+            state: TerritoryState { tick: initial.tick, changes: GridChanges::Cells(Vec::new()), version: None, city_colors: None, hill: None, labels: Labels::Place(Vec::new()) },
             city_colors: String::new(),
+            hill: String::new(),
             centres,
             centres_text,
             scratch: Default::default(),
@@ -1473,6 +1531,9 @@ impl Finisher {
         if let Some(text) = next.city_colors.take() {
             self.city_colors = text;
         }
+        if let Some(text) = next.hill.take() {
+            self.hill = text;
+        }
         self.state = next;
     }
 
@@ -1483,6 +1544,7 @@ impl Finisher {
         core.push_str(&self.city_colors);
         core.push_str(",\"centres\":");
         core.push_str(&self.centres_text);
+        core.push_str(&self.hill);
         core.push('}');
         let outline = parts.key || self.last_outline != Some(state.version);
         let core_changed = parts.key || core != self.last_core;
@@ -1694,7 +1756,7 @@ fn write_chunks_as(sim: &mut Simulator, options: &RunOptions, labels: &LabelRend
             let territory = &mut sim.territory;
             territory.record_changes = true;
             territory.reset = territory.regions.is_some();
-            territory.colors_sent = None;
+            (territory.colors_sent, territory.score_sent) = (None, None);
             let mut start = vec![SPLIT_START];
             start.u32(territory.width as u32);
             start.u32(territory.height as u32);
@@ -1784,7 +1846,7 @@ fn write_chunks_threaded(sim: &mut Simulator, options: &RunOptions, output: &mut
         territory.record_changes = true;
         territory.reset = territory.regions.is_some();
         // The first state carries everything.
-        territory.colors_sent = None;
+        (territory.colors_sent, territory.score_sent) = (None, None);
         let initial = territory_state(&mut territory, -1);
         let centres = territory.centres.clone();
         // Labels are placed on the writer thread, which sees every update.

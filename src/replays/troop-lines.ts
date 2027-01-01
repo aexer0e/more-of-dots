@@ -17,6 +17,13 @@ export function needsMountainRefresh(record: { version?: string; mountainsChecke
   return /^1\.5\.[12]$/.test(record.version ?? "") && !record.mountainsChecked;
 }
 
+// Until the engine knew King of the Mountain (1.5.4), the site made lines for such
+// games as if they were classic ones. Only the file tells which games those are, so
+// a kept 1.5.4 replay is read once more (library.js, refreshDetails).
+export function needsHillCheck(record: { version?: string | null; kothChecked?: boolean }): boolean {
+  return record.version === "1.5.4" && !record.kothChecked;
+}
+
 /** Reads the host's store: one `{"h":hash,"s":sides}` per line. A damaged line is skipped. */
 export function parseTroopStore(text: string): Map<string, TroopSides> {
   const lines = new Map<string, TroopSides>();

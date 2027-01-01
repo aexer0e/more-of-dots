@@ -179,7 +179,7 @@ pub struct Replay {
 pub const MAX_SIDES: usize = 10;
 
 /// The game's side colors, in side order.
-pub const SIDE_COLORS: [&str; MAX_SIDES] = ["blue", "red", "purple", "orange", "green", "cyan", "pink", "yellow", "brown", "grey"];
+pub const SIDE_COLORS: [&str; MAX_SIDES] = ["blue", "red", "purple", "orange", "green", "cyan", "pink", "yellow", "brown", "magenta"];
 
 /// The game's world size for a map image: 960-wide images play at 1600x900, the
 /// 3840-wide maps of large free-for-alls at 3840x2160, everything else at 1920x1080.

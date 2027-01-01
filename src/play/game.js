@@ -972,7 +972,7 @@ export class Game {
   activeSides() {
     const alive = new Set();
     for (const dot of this.state?.dots || []) if (dot.health > 0) alive.add(dot.color);
-    for (const city of this.state?.core.cities || []) alive.add(city.color);
+    for (const city of this.state?.core.cities || []) if (city.color >= 0) alive.add(city.color);
     return [...alive].filter((side) => !this.surrendered.has(side)).sort();
   }
 
@@ -1689,7 +1689,7 @@ export class Game {
       }
       if (options.flags)
         for (const city of state.core.cities || [])
-          if (onScreen(city.position)) r.image(`${colors[city.color]}_flag`, flagPosition(city.position), flagSize);
+          if (colors[city.color] && onScreen(city.position)) r.image(`${colors[city.color]}_flag`, flagPosition(city.position), flagSize);
     }
     const productionOn = this.production && this.side !== null && !this.ended;
     // On a big map the icons and routes follow a new frame one repaint later, so that

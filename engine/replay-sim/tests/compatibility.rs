@@ -5,6 +5,7 @@ use flate2::read::DeflateDecoder;
 use replay_sim::deployments;
 use replay_sim::economy::{choose_legacy_type, Economy};
 use replay_sim::geom::Vec2;
+use replay_sim::hill::NEUTRAL;
 use replay_sim::movement::{self, mountain_projection, Scratch};
 use replay_sim::num::{native_masked_matrix_sum, python_hypot};
 use replay_sim::output;
@@ -301,7 +302,7 @@ fn ten_player_free_for_alls_play_on_the_large_field_by_the_current_rules() {
     root["end"] = json!(30);
     let replay = try_read(&root).expect("Map 800 did not open");
     assert_eq!(replay.side_count(), 10);
-    assert_eq!(replay.colors(), ["blue", "red", "purple", "orange", "green", "cyan", "pink", "yellow", "brown", "grey"]);
+    assert_eq!(replay.colors(), ["blue", "red", "purple", "orange", "green", "cyan", "pink", "yellow", "brown", "magenta"]);
     assert_eq!((replay.map.width, replay.map.height), (3840, 2160));
     assert!(!replay.approximate_rules(), "1.5.1 plays by the same rules as 1.4.1");
     let mut sim = Simulator::new(replay);
@@ -1031,6 +1032,38 @@ fn playback_workers_use_the_recordings_supply_rules() {
     }
 }
 
+/// The hill is taken while the chunks are written.
+#[test]
+fn chunks_carry_the_hill_with_threads_in_turn_split_and_hosted() {
+    let mut root = fixture();
+    root["version"] = json!("1.5.4");
+    root["mode"] = json!("king_of_the_mountain");
+    let line = |x: i32| (0..4).map(|i| json!([x, 360 + 60 * i])).collect::<Vec<_>>();
+    root["map"]["infantry"] = json!([line(700), line(1000)]);
+    root["map"]["cities"] = json!([[200, 450], [1400, 450], [800, 450]]);
+    root["map"]["objectives"] = json!([2]);
+    root["map"]["neutral_cities"] = json!([2]);
+    root["map"]["score_target"] = json!(12600);
+    root["map"]["city_victory"] = json!(false);
+    root["end"] = json!(1500);
+    let mut orders = serde_json::Map::new();
+    for i in 0..4 {
+        orders.insert((4 + i).to_string(), json!([[1000, 360 + 60 * i], [800, 420 + 20 * i], [600, 360 + 60 * i]]));
+    }
+    root["10"] = Value::Object(orders);
+    let mut sim = Simulator::new(read(&root));
+    assert_eq!(sim.territory.score.holders, [NEUTRAL]);
+    let mut holders = vec![NEUTRAL];
+    for tick in 0..1500 {
+        sim.live_tick(tick);
+        if holders.last() != Some(&sim.territory.score.holders[0]) {
+            holders.push(sim.territory.score.holders[0]);
+        }
+    }
+    assert!(holders.len() > 1, "The hill never changed hands");
+    check_chunk_writers(&root);
+}
+
 fn check_chunk_writers(root: &Value) {
     let options = RunOptions { max_frame: None, sample_every: 1, sample_from: 0, no_combat: false, render_state: true };
     let labels = |text: &str, _side: usize| json!({ "text": text });
@@ -1135,11 +1168,13 @@ fn skip_state_item(bytes: &[u8], mut at: usize) -> usize {
         let sides = bytes[at];
         at += 1 + 8 * sides as usize;
     }
-    // A state: tick, changes, version, city colors, labels.
+    // A state: tick, changes, version, city colors, hill, labels.
     at += 4;
     at = if bytes[at] == 0 { at + 1 + 4 + u32_at(at + 1) } else { at + 1 + 4 + 6 * u32_at(at + 1) };
     at = if bytes[at] == 1 { at + 9 } else { at + 1 };
-    at = if bytes[at] == 1 { at + 1 + 4 + u32_at(at + 1) } else { at + 1 };
+    for _ in 0..2 {
+        at = if bytes[at] == 1 { at + 1 + 4 + u32_at(at + 1) } else { at + 1 };
+    }
     at + 1 + 4 + u32_at(at + 1)
 }
 

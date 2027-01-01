@@ -2,8 +2,8 @@
 // only when the visitor shares one (share.js); `shared` then holds the token that
 // stops sharing it. A replay is stored once, under the start of its SHA-256, with
 // the details the home page shows so the list never has to open the files.
-import { matchType } from "../replays/filters";
-import { needsMountainRefresh, needsSupplyRefresh } from "../replays/troop-lines";
+import { HILL_MODE, matchType } from "../replays/filters";
+import { needsHillCheck, needsMountainRefresh, needsSupplyRefresh } from "../replays/troop-lines";
 import { isNationsGame, NATIONS_MODE, nationCell, nationsKey } from "../shared/nations.js";
 import { needsEventRefresh, replayFrames } from "../shared/replay-events.js";
 const DATABASE = "wod-replays",
@@ -31,14 +31,15 @@ async function run(mode, action) {
 
 // Keep the replay and its sharing token. Only the lines and preview need to be
 // regenerated when this browser next shows the replay.
-function currentRecord(record) {
-  if (record && (needsSupplyRefresh(record) || needsMountainRefresh(record) || needsEventRefresh(record))) {
-    delete record.troops;
-    if (record.shared) {
-      delete record.shared.troops;
-      delete record.shared.card;
-    }
+function dropLines(record) {
+  delete record.troops;
+  if (record.shared) {
+    delete record.shared.troops;
+    delete record.shared.card;
   }
+}
+function currentRecord(record) {
+  if (record && (needsSupplyRefresh(record) || needsMountainRefresh(record) || needsEventRefresh(record))) dropLines(record);
   return record;
 }
 export const listReplays = () => run("readonly", (store) => store.getAll()).then((records) => records.map(currentRecord));
@@ -88,6 +89,8 @@ export async function readHeader(bytes) {
     version: replay.version ?? null,
     blitzChecked: true,
     eventsChecked: true,
+    kothChecked: true,
+    hill: replay.mode === HILL_MODE,
     frames: replayFrames(replay),
     mode: matchType(typeof replay.mode === "string" ? replay.mode : null, teams.length, Math.max(1, ...teams.map((team) => team.length))),
     custom: Boolean(surface),
@@ -102,7 +105,9 @@ export async function readHeader(bytes) {
 
 /// Adds the details later versions of the site read to a replay kept by an earlier one.
 export async function refreshDetails(record) {
+  const unchecked = needsHillCheck(record);
   const updated = { ...record, ...(await readHeader(new Uint8Array(await record.blob.arrayBuffer()))) };
+  if (unchecked && updated.hill) dropLines(updated);
   await saveReplay(updated);
   return updated;
 }
